@@ -21,6 +21,17 @@ import { calculateOrderTotal, formatCurrency } from '../lib/orderFinance';
 import { generateQuotePDF } from '../lib/pdfGenerator';
 import { openWhatsApp, buildQuoteLink, buildQuoteMessage } from '../lib/shareLinks';
 import { matchesSearchFields } from '../lib/search';
+import QuoteStatusDrawer from '../components/QuoteStatusDrawer';
+import { QUOTE_STATUS_CONFIG, LOST_REASONS } from '../lib/quoteStatus';
+
+// Campos que não passam para a cópia ao duplicar um orçamento: identidade,
+// numeração, conversão, aprovação e os controles de acompanhamento.
+const QUOTE_FIELDS_NOT_DUPLICATED = new Set([
+    'id', 'quote_number', 'created_at', 'status', 'converted_to', 'converted_order_id',
+    'signature_token', 'approved_at', 'user_id',
+    'motivo_perda', 'motivo_detalhe', 'data_retomar', 'enviado_em', 'ultimo_contato_cliente_em',
+    'acompanhamentos_enviados', 'ultimo_acompanhamento_em', 'status_alterado_em', 'canal',
+]);
 
 // Local calendar date (YYYY-MM-DD), not UTC — toISOString() would roll the
 // date forward in the evening for UTC-3.
@@ -54,11 +65,12 @@ const quoteSchema = z.object({
 type QuoteFormInput = z.input<typeof quoteSchema>;
 type QuoteForm = z.output<typeof quoteSchema>;
 
-const QUOTE_STATUS_CONFIG: Record<string, { label: string; color: string }> = {
-    aberto: { label: 'Aberto', color: 'bg-blue-100 text-blue-700' },
-    convertido: { label: 'Convertido', color: 'bg-green-100 text-green-700' },
-    recusado: { label: 'Recusado', color: 'bg-red-100 text-red-700' },
-};
+const STATUS_FILTERS = ['todos', 'rascunho', 'aberto', 'em_negociacao', 'convertido', 'perdido'] as const;
+type StatusFilter = typeof STATUS_FILTERS[number];
+
+function daysSince(iso: string) {
+    return Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
+}
 
 export default function Quotes() {
     const { tenantId } = useAuth();
@@ -73,6 +85,8 @@ export default function Quotes() {
     const [searchTerm, setSearchTerm] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [isActionLoading, setIsActionLoading] = useState(false);
+    const [statusFilter, setStatusFilter] = useState<StatusFilter>('todos');
+    const [statusDrawerQuote, setStatusDrawerQuote] = useState<any | null>(null);
 
     const [isGuestMode, setIsGuestMode] = useState(false);
 
@@ -100,7 +114,7 @@ export default function Quotes() {
 
         const { data: quotesData, error } = await supabase
             .from('quotes')
-            .select('id, quote_number, quote_date, valid_until, customer_id, guest_name, guest_phone, equipment, notes, discount_type, discount_value, other_costs, status, converted_to, converted_order_id, signature_token, approved_at, customers (name, phone)')
+            .select('id, quote_number, quote_date, valid_until, customer_id, guest_name, guest_phone, equipment, notes, discount_type, discount_value, other_costs, status, converted_to, converted_order_id, signature_token, approved_at, motivo_perda, motivo_detalhe, data_retomar, enviado_em, acompanhamentos_enviados, canal, customers (name, phone)')
             .eq('user_id', tenantId)
             .order('quote_date', { ascending: false })
             .order('quote_number', { ascending: false });
@@ -307,48 +321,16 @@ export default function Quotes() {
 
         setIsActionLoading(true);
         try {
-            const customerId = await ensureCustomerId(quote);
-            const [{ data: quoteItems }, { data: quoteServices }] = await Promise.all([
-                supabase.from('quote_items').select('product_id, product_name, quantity, unit_price').eq('quote_id', quote.id),
-                supabase.from('quote_services').select('service_id, service_name, description, quantity, price').eq('quote_id', quote.id),
-            ]);
-
-            const { data: newOS, error } = await supabase
-                .from('service_orders')
-                .insert([{
-                    user_id: tenantId,
-                    customer_id: customerId,
-                    equipment: quote.equipment || 'Não especificado',
-                    problem_description: quote.notes || null,
-                    discount_type: quote.discount_type || 'fixed',
-                    discount_value: quote.discount_value || 0,
-                    freight: quote.other_costs || 0,
-                }])
-                .select('id, os_number')
-                .single();
+            // Tudo numa transação no banco (mesma função que o bot do Telegram usa):
+            // cria o cliente se for orçamento sem cadastro, a OS com status
+            // "recebido", copia produtos e serviços e marca o orçamento.
+            const { data: result, error } = await supabase.rpc('converter_orcamento_os', { p_quote_id: quote.id });
             if (error) throw error;
-
-            if (quoteItems && quoteItems.length > 0) {
-                const { error: itemsError } = await supabase.from('service_order_items').insert(
-                    quoteItems.map(i => ({ service_order_id: newOS.id, ...i }))
-                );
-                if (itemsError) throw itemsError;
-            }
-            if (quoteServices && quoteServices.length > 0) {
-                const { error: servicesError } = await supabase.from('service_order_services').insert(
-                    quoteServices.map(s => ({ service_order_id: newOS.id, ...s }))
-                );
-                if (servicesError) throw servicesError;
-            }
-
-            const { error: updateError } = await supabase
-                .from('quotes')
-                .update({ status: 'convertido', converted_to: 'os', converted_order_id: newOS.id })
-                .eq('id', quote.id);
-            if (updateError) throw updateError;
+            const newOS = result as { os_id: string; os_number: number; customer_id: string };
+            if (!quote.customer_id) toast.success('Cliente cadastrado automaticamente.');
 
             toast.success(`Convertido em OS #${newOS.os_number}!`);
-            navigate(`/editar-os/${newOS.id}`);
+            navigate(`/editar-os/${newOS.os_id}`);
         } catch (error: any) {
             toast.error('Erro ao converter em OS: ' + error.message);
         } finally {
@@ -369,6 +351,16 @@ export default function Quotes() {
 
         setIsActionLoading(true);
         try {
+            // A lista pode estar desatualizada (ex.: o bot do Telegram já converteu
+            // em OS). Confere o status atual antes de criar a venda.
+            const { data: current, error: currentError } = await supabase.from('quotes').select('status').eq('id', quote.id).single();
+            if (currentError) throw currentError;
+            if (current.status === 'convertido') {
+                toast.error('Este orçamento já foi convertido.');
+                fetchQuotes();
+                return;
+            }
+
             const customerId = await ensureCustomerId(quote);
             const { data: quoteItems } = await supabase
                 .from('quote_items')
@@ -412,29 +404,14 @@ export default function Quotes() {
         }
     };
 
-    const markRejectedFor = async (quote: any) => {
-        if (!confirm(`Marcar o orçamento #${quote.quote_number} como recusado?`)) return;
-        try {
-            const { error } = await supabase.from('quotes').update({ status: 'recusado' }).eq('id', quote.id);
-            if (error) throw error;
-            if (editingId === quote.id) setEditingStatus(prev => prev ? { ...prev, status: 'recusado' } : prev);
-            toast.success('Orçamento marcado como recusado.');
-            fetchQuotes();
-        } catch (error: any) {
-            toast.error('Erro ao atualizar orçamento: ' + error.message);
-        }
-    };
-
-    const reopenQuoteFor = async (quote: any) => {
-        if (!confirm(`Reabrir o orçamento #${quote.quote_number}?`)) return;
-        try {
-            const { error } = await supabase.from('quotes').update({ status: 'aberto' }).eq('id', quote.id);
-            if (error) throw error;
-            if (editingId === quote.id) setEditingStatus(prev => prev ? { ...prev, status: 'aberto' } : prev);
-            toast.success('Orçamento reaberto!');
-            fetchQuotes();
-        } catch (error: any) {
-            toast.error('Erro ao reabrir orçamento: ' + error.message);
+    // Depois de mudar o status no painel lateral: recarrega a lista e, se o
+    // orçamento estiver aberto no formulário, atualiza o status dele também.
+    const onStatusSaved = async () => {
+        const id = statusDrawerQuote?.id;
+        await fetchQuotes();
+        if (id && editingId === id) {
+            const { data } = await supabase.from('quotes').select('status').eq('id', id).single();
+            if (data) setEditingStatus(prev => prev ? { ...prev, status: data.status } : prev);
         }
     };
 
@@ -446,13 +423,9 @@ export default function Quotes() {
         const quote = quotes.find(q => q.id === editingId);
         if (quote) convertToSaleFor(quote);
     };
-    const markRejected = () => {
+    const openStatusDrawer = () => {
         const quote = quotes.find(q => q.id === editingId);
-        if (quote) markRejectedFor(quote);
-    };
-    const reopenQuote = () => {
-        const quote = quotes.find(q => q.id === editingId);
-        if (quote) reopenQuoteFor(quote);
+        if (quote) setStatusDrawerQuote(quote);
     };
 
     const exportPDF = async (quoteId: string) => {
@@ -511,18 +484,9 @@ export default function Quotes() {
                 .single();
             if (fetchError) throw fetchError;
 
-            const {
-                id,
-                quote_number,
-                created_at,
-                status,
-                converted_to,
-                converted_order_id,
-                signature_token,
-                approved_at,
-                user_id,
-                ...quoteData
-            } = originalQuote;
+            const quoteData = Object.fromEntries(
+                Object.entries(originalQuote).filter(([key]) => !QUOTE_FIELDS_NOT_DUPLICATED.has(key))
+            );
 
             const { data: newQuote, error: insertError } = await supabase
                 .from('quotes')
@@ -572,26 +536,46 @@ export default function Quotes() {
         const link = buildQuoteLink(quote.signature_token);
         const message = buildQuoteMessage(name, quote.quote_number, link, quote.valid_until);
         openWhatsApp(phone, message);
+        markAsSent(quote);
+    };
+
+    // Primeiro envio pelo app conta como "enviado": a partir daí o orçamento
+    // entra no acompanhamento automático (só vale para rascunho/aberto).
+    const markAsSent = async (quote: any) => {
+        if (quote.enviado_em || !['rascunho', 'aberto'].includes(quote.status)) return;
+        const { error } = await supabase
+            .from('quotes')
+            .update({ status: 'aberto', enviado_em: new Date().toISOString() })
+            .eq('id', quote.id)
+            .is('enviado_em', null);
+        if (error) {
+            console.error('Erro ao marcar orçamento como enviado:', error);
+            return;
+        }
+        fetchQuotes();
     };
 
     const itemsSubtotal = items.reduce((sum, i) => sum + i.quantity * i.unit_price, 0);
     const servicesSubtotal = services.reduce((sum, l) => sum + l.quantity * l.price, 0);
 
-    const filteredQuotes = quotes.filter(q =>
+    const searchedQuotes = quotes.filter(q =>
         String(q.quote_number).includes(searchTerm) ||
         matchesSearchFields([q.customers?.name, q.guest_name], searchTerm)
     );
+    const filteredQuotes = statusFilter === 'todos' ? searchedQuotes : searchedQuotes.filter(q => q.status === statusFilter);
+    const statusCount = (s: StatusFilter) => s === 'todos' ? searchedQuotes.length : searchedQuotes.filter(q => q.status === s).length;
 
     const isLocked = editingStatus?.status === 'convertido';
+    const isOpenLike = (status?: string) => status === 'rascunho' || status === 'aberto' || status === 'em_negociacao';
 
     const quoteMenuItems = (q: any) => [
-        ...(q.status === 'aberto' ? [
+        ...(isOpenLike(q.status) ? [
             { label: 'Converter em OS', icon: <Wrench className="w-4 h-4" />, onClick: () => convertToOSFor(q) },
             { label: 'Converter em Pedido de Venda', icon: <ShoppingCart className="w-4 h-4" />, onClick: () => convertToSaleFor(q) },
-            { label: 'Marcar como Recusado', icon: <XCircle className="w-4 h-4" />, onClick: () => markRejectedFor(q) },
+            { label: 'Mudar status / marcar perdido', icon: <XCircle className="w-4 h-4" />, onClick: () => setStatusDrawerQuote(q) },
         ] : []),
-        ...(q.status === 'recusado' ? [
-            { label: 'Reabrir Orçamento', icon: <Undo2 className="w-4 h-4" />, onClick: () => reopenQuoteFor(q) },
+        ...(q.status === 'perdido' ? [
+            { label: 'Reabrir Orçamento', icon: <Undo2 className="w-4 h-4" />, onClick: () => setStatusDrawerQuote(q) },
         ] : []),
         { label: 'Exportar PDF', icon: <FileDown className="w-4 h-4" />, onClick: () => exportPDF(q.id) },
         { label: 'Enviar por WhatsApp', icon: <MessageCircle className="w-4 h-4" />, onClick: () => shareViaWhatsApp(q) },
@@ -747,7 +731,7 @@ export default function Quotes() {
                             <p className="text-xs text-gray-500 mb-4">
                                 {isLocked
                                     ? `Este orçamento já foi convertido em ${editingStatus?.converted_to === 'os' ? 'uma OS' : 'um Pedido de Venda'} e não pode mais ser editado.`
-                                    : 'Converta em OS ou Pedido de Venda quando o cliente aprovar, ou marque como recusado.'}
+                                    : 'Converta em OS ou Pedido de Venda quando o cliente aprovar, ou mude o status (em negociação, perdido).'}
                             </p>
                             {editingStatus?.approved_at ? (
                                 <div className="flex items-center gap-2 text-sm text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-3 mb-4">
@@ -761,7 +745,7 @@ export default function Quotes() {
                                 </div>
                             )}
                             <div className="flex flex-wrap gap-3">
-                                {!isLocked && editingStatus?.status !== 'recusado' && (
+                                {!isLocked && isOpenLike(editingStatus?.status) && (
                                     <>
                                         <Button type="button" variant="primary" disabled={isActionLoading} onClick={convertToOS}>
                                             <Wrench className="w-4 h-4 mr-2" /> Converter em OS
@@ -769,13 +753,13 @@ export default function Quotes() {
                                         <Button type="button" variant="primary" disabled={isActionLoading} onClick={convertToSale}>
                                             <ShoppingCart className="w-4 h-4 mr-2" /> Converter em Pedido de Venda
                                         </Button>
-                                        <Button type="button" variant="outline" disabled={isActionLoading} onClick={markRejected}>
-                                            <XCircle className="w-4 h-4 mr-2" /> Marcar como Recusado
+                                        <Button type="button" variant="outline" disabled={isActionLoading} onClick={openStatusDrawer}>
+                                            <XCircle className="w-4 h-4 mr-2" /> Mudar status / marcar perdido
                                         </Button>
                                     </>
                                 )}
-                                {!isLocked && editingStatus?.status === 'recusado' && (
-                                    <Button type="button" variant="outline" onClick={reopenQuote}>
+                                {!isLocked && editingStatus?.status === 'perdido' && (
+                                    <Button type="button" variant="outline" onClick={openStatusDrawer}>
                                         <Undo2 className="w-4 h-4 mr-2" /> Reabrir Orçamento
                                     </Button>
                                 )}
@@ -805,6 +789,18 @@ export default function Quotes() {
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
                     />
+                </div>
+                <div className="px-4 pt-3 flex gap-2 overflow-x-auto">
+                    {STATUS_FILTERS.map(s => (
+                        <button
+                            key={s}
+                            type="button"
+                            onClick={() => setStatusFilter(s)}
+                            className={`px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap border ${statusFilter === s ? 'bg-primary-cyan text-white border-primary-cyan' : 'bg-white text-gray-600 border-gray-200 hover:border-primary-cyan/50'}`}
+                        >
+                            {s === 'todos' ? 'Todos' : QUOTE_STATUS_CONFIG[s].label} ({statusCount(s)})
+                        </button>
+                    ))}
                 </div>
 
                 <div className="p-4 space-y-3">
@@ -850,9 +846,19 @@ export default function Quotes() {
                                             {quote.itemCount} produto(s) · {quote.serviceCount} serviço(s) · {formatCurrency(quote.total)}
                                         </p>
 
-                                        <div className="flex items-center gap-2 text-xs text-gray-500">
+                                        <div className="flex items-center gap-2 text-xs text-gray-500 flex-wrap">
                                             <Calendar className="w-3 h-3" />
                                             {new Date(quote.quote_date + 'T00:00:00').toLocaleDateString('pt-BR')}
+                                            {quote.enviado_em && isOpenLike(quote.status) && (
+                                                <span>· enviado há {daysSince(quote.enviado_em)} dia(s){quote.acompanhamentos_enviados > 0 ? ` · ${quote.acompanhamentos_enviados} acompanhamento(s)` : ''}</span>
+                                            )}
+                                            {quote.data_retomar && isOpenLike(quote.status) && (
+                                                <span className="text-amber-700">· retomar em {new Date(quote.data_retomar + 'T00:00:00').toLocaleDateString('pt-BR')}</span>
+                                            )}
+                                            {quote.status === 'perdido' && quote.motivo_perda && (
+                                                <span className="text-red-600">· {LOST_REASONS[quote.motivo_perda] || quote.motivo_perda}{quote.motivo_detalhe ? `: ${quote.motivo_detalhe}` : ''}</span>
+                                            )}
+                                            {quote.canal === 'telegram' && <span>· criado pelo Telegram</span>}
                                         </div>
                                     </div>
                                 </div>
@@ -885,6 +891,8 @@ export default function Quotes() {
                     )}
                 </div>
             </Card>
+
+            <QuoteStatusDrawer quote={statusDrawerQuote} onClose={() => setStatusDrawerQuote(null)} onSaved={onStatusSaved} />
         </div>
     );
 }

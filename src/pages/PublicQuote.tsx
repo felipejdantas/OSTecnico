@@ -71,7 +71,9 @@ export default function PublicQuote() {
     }
 
     const isConverted = quote.status === 'convertido';
-    const isRejected = quote.status === 'recusado';
+    // 'perdido' (inclui o antigo 'recusado'): pode ter sido por falta de resposta,
+    // então a mensagem ao cliente é neutra, sem dizer que ele recusou.
+    const isRejected = quote.status === 'perdido' || quote.status === 'recusado';
 
     return (
         <div className="min-h-screen bg-gradient-to-br from-primary-cyan/5 to-primary-green/5 py-8 px-4">
@@ -117,7 +119,7 @@ export default function PublicQuote() {
 
                 {isRejected && (
                     <Card className="bg-gray-50 border-gray-200 text-sm text-gray-600">
-                        Este orçamento foi marcado como recusado. Entre em contato caso queira revisá-lo.
+                        Este orçamento não está mais ativo. Fale com a gente se quiser que atualizemos os valores.
                     </Card>
                 )}
 
@@ -129,7 +131,7 @@ export default function PublicQuote() {
                     freight={quote.other_costs || 0}
                     urgencyFee={0}
                     budgetApprovedAt={quote.approved_at}
-                    canApprove={!isConverted && !isRejected}
+                    canApprove={quote.status === 'aberto' || quote.status === 'em_negociacao'}
                     isApproving={isApproving}
                     onApprove={approveQuote}
                     pixKey={quote.company_pix_key}
