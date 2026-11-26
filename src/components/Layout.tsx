@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import {
     Users, Wrench, FilePlus, Menu, Home, LogOut, Package, Settings, Hammer, Wallet,
     Boxes, ShoppingCart, Truck, ClipboardList, ChevronDown, Search, Calculator, FileSpreadsheet,
-    Building2, Repeat, TrendingUp, Receipt,
+    Building2, Repeat, TrendingUp, Receipt, BarChart3,
 } from 'lucide-react';
 import { cn } from './ui/Button';
 import { useAuth } from '../contexts/AuthContext';
@@ -19,6 +19,7 @@ function buildMenuGroups(isMaster: boolean): MenuGroup[] {
                 { icon: Home, label: 'Dashboard', path: '/' },
                 { icon: FilePlus, label: 'Nova OS', path: '/nova-os' },
                 { icon: Calculator, label: 'Orçamentos', path: '/orcamentos' },
+                { icon: BarChart3, label: 'Relatório de Orçamentos', path: '/relatorio-orcamentos' },
             ],
         },
         {
