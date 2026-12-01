@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import {
     Users, Wrench, FilePlus, Menu, Home, LogOut, Package, Settings, Hammer, Wallet,
     Boxes, ShoppingCart, Truck, ClipboardList, ChevronDown, Search, Calculator, FileSpreadsheet,
-    Building2, Repeat, TrendingUp, Receipt, BarChart3,
+    Building2, Repeat, TrendingUp, Receipt, BarChart3, RefreshCw,
 } from 'lucide-react';
 import { cn } from './ui/Button';
 import { useAuth } from '../contexts/AuthContext';
@@ -112,6 +112,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
         document.addEventListener('keydown', handleKeyDown);
         return () => document.removeEventListener('keydown', handleKeyDown);
     }, []);
+
+    // The installed app (PWA) has no browser reload button, so changes made outside the
+    // app (client approved the OS, bot created a quote) only show after this. On the OS
+    // form pages a reload would throw away what was typed, so ask first there.
+    const [isRefreshing, setIsRefreshing] = useState(false);
+    const handleRefresh = () => {
+        const isFormPage = location.pathname === '/nova-os' || location.pathname.startsWith('/editar-os/');
+        if (isFormPage && !window.confirm('Atualizar a tela? O que não foi salvo nesta OS será perdido.')) return;
+        setIsRefreshing(true);
+        window.location.reload();
+    };
 
     const toggleGroup = (title: string) => {
         setCollapsedGroups(prev => {
@@ -251,6 +262,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     </button>
 
                     <div className="flex items-center gap-3 sm:gap-4 ml-auto">
+                        <button
+                            type="button"
+                            onClick={handleRefresh}
+                            disabled={isRefreshing}
+                            className="flex items-center gap-2 p-2 sm:px-3 sm:py-1.5 rounded-xl border border-gray-200 text-gray-500 hover:border-primary-cyan hover:text-primary-cyan active:bg-gray-100 transition-colors touch-manipulation disabled:opacity-60"
+                            title="Atualizar"
+                            aria-label="Atualizar"
+                        >
+                            <RefreshCw className={cn("w-5 h-5 sm:w-4 sm:h-4", isRefreshing && "animate-spin")} />
+                            <span className="hidden sm:inline text-sm font-medium">Atualizar</span>
+                        </button>
                         <div className="hidden md:flex items-center gap-2 text-sm text-gray-600">
                             <div className="w-2 h-2 rounded-full bg-green-500"></div>
                             <span className="font-medium">{user?.email || 'Usuário'}</span>
