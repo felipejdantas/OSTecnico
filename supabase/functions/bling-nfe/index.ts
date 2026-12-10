@@ -64,8 +64,11 @@ async function bling(token: string, method: string, path: string, body?: unknown
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
-  const data = await res.json().catch(() => ({}))
-  return { ok: res.ok, status: res.status, data }
+  // Lê como texto: em timeout o gateway do Bling devolve HTML/vazio, não JSON.
+  const raw = await res.text().catch(() => '')
+  let data: any = {}
+  try { data = raw ? JSON.parse(raw) : {} } catch { data = {} }
+  return { ok: res.ok, status: res.status, data, raw }
 }
 
 function blingError(data: any, fallback: string) {
@@ -288,7 +291,17 @@ serve(async (req) => {
 
     // 2) Transmite à SEFAZ
     const sr = await bling(token, 'POST', `/nfe/${blingId}/enviar`)
-    if (!sr.ok) await fail('A nota foi criada no Bling mas o envio falhou: ' + blingError(sr.data, 'erro desconhecido') + ' Tente novamente.', blingId)
+    if (!sr.ok) {
+      console.error('bling enviar', blingId, sr.status, sr.raw.slice(0, 1000))
+      // O envio pode ter chegado à SEFAZ mesmo com erro na resposta (timeout, ou nota já transmitida
+      // numa tentativa anterior). Só é falha de verdade se a nota continua pendente (situação 1) no Bling.
+      const chk = await bling(token, 'GET', `/nfe/${blingId}`)
+      const sit = Number(chk.data?.data?.situacao)
+      if (!chk.ok || !sit || sit === 1) {
+        await fail(`A nota foi criada no Bling mas o envio falhou (HTTP ${sr.status}): ` +
+          blingError(sr.data, sr.status >= 500 ? 'o Bling demorou ou ficou fora do ar' : 'erro desconhecido') + '. Tente novamente.', blingId)
+      }
+    }
 
     await admin.from('nfe_emissions').update({ status: 'enviada', error: null, updated_at: new Date().toISOString() }).eq('id', emission.id)
     const patch = await syncFromBling(admin, token, emission.id, blingId!)
