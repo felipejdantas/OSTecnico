@@ -1,7 +1,8 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
-// Emite (action 'emit') ou atualiza a situação (action 'status') de uma NF-e de PRODUTOS no Bling para uma OS.
+// Emite (action 'emit') ou atualiza a situação (action 'status') de uma NF-e de PRODUTOS no Bling
+// para uma OS (serviceOrderId, só as peças) ou um Pedido de Venda (salesOrderId).
 // Fluxo: POST /nfe (cria pendente) -> POST /nfe/{id}/enviar (transmite à SEFAZ) -> GET /nfe/{id} (situação, DANFE).
 // ATENÇÃO: toda emissão é nota fiscal real. O cancelamento de NF-e não existe na API do Bling: fazer pelo Bling.
 // Não lançamos estoque nem contas no Bling (o estoque e o financeiro vivem no OSDANTAS).
@@ -122,28 +123,44 @@ serve(async (req) => {
     const tenantId: string = membership?.owner_id ?? user.id
 
     const body = await req.json()
-    const { action, serviceOrderId } = body
-    if (!serviceOrderId) throw new UserError('OS não informada')
+    const { action, serviceOrderId, salesOrderId } = body
+    if (!serviceOrderId && !salesOrderId) throw new UserError('OS ou venda não informada')
+    if (serviceOrderId && salesOrderId) throw new UserError('Informe só a OS ou só a venda')
 
-    const { data: os } = await admin.from('service_orders')
-      .select('id, os_number, user_id, status').eq('id', serviceOrderId).eq('user_id', tenantId).maybeSingle()
-    if (!os) throw new UserError('OS não encontrada')
+    // Origem da nota: uma OS (só as peças) ou um Pedido de Venda (todos os produtos).
+    const isSale = !!salesOrderId
+    const label = isSale ? 'esta venda' : 'esta OS'
+    let sourceId: string
+    let osStatus: string | null = null
+    if (isSale) {
+      const { data: sale } = await admin.from('sales_orders')
+        .select('id').eq('id', salesOrderId).eq('user_id', tenantId).maybeSingle()
+      if (!sale) throw new UserError('Venda não encontrada')
+      sourceId = sale.id
+    } else {
+      const { data: os } = await admin.from('service_orders')
+        .select('id, status').eq('id', serviceOrderId).eq('user_id', tenantId).maybeSingle()
+      if (!os) throw new UserError('OS não encontrada')
+      sourceId = os.id
+      osStatus = os.status
+    }
+    const sourceCol = isSale ? 'sales_order_id' : 'service_order_id'
 
     const token = await getToken(admin, tenantId)
 
     // ---- Atualizar situação da nota já enviada
     if (action === 'status') {
       const { data: em } = await admin.from('nfe_emissions').select('*')
-        .eq('service_order_id', os.id).not('bling_nfe_id', 'is', null).order('created_at', { ascending: false }).limit(1).maybeSingle()
-      if (!em) throw new UserError('Nenhuma NF-e encontrada para esta OS')
+        .eq(sourceCol, sourceId).not('bling_nfe_id', 'is', null).order('created_at', { ascending: false }).limit(1).maybeSingle()
+      if (!em) throw new UserError(`Nenhuma NF-e encontrada para ${label}`)
       const patch = await syncFromBling(admin, token, em.id, em.bling_nfe_id)
       return json({ success: true, emission: { ...em, ...(patch ?? {}) } })
     }
 
     if (action !== 'emit') throw new UserError('Ação inválida')
 
-    // Mesma regra de canEmitNfse() no front: só com o serviço concluído.
-    if (os.status !== 'pronto' && os.status !== 'entregue') {
+    // Mesma regra de canEmitNfse() no front: só com o serviço concluído. Venda não tem status de serviço.
+    if (!isSale && osStatus !== 'pronto' && osStatus !== 'entregue') {
       throw new UserError('Só é possível emitir NF-e com a OS em "Pronto para Retirada" ou "Entregue".')
     }
 
@@ -162,8 +179,11 @@ serve(async (req) => {
     const ie = digits(c.stateRegistration)
 
     // ---- Itens: quantidade e preço vêm do banco; do painel só o NCM (por id do produto)
-    const { data: rows } = await admin.from('service_order_items')
-      .select('id, product_id, product_name, quantity, unit_price').eq('service_order_id', os.id)
+    const { data: rows } = isSale
+      ? await admin.from('sale_items')
+        .select('id, product_id, product_name, quantity, unit_price').eq('sale_id', sourceId)
+      : await admin.from('service_order_items')
+        .select('id, product_id, product_name, quantity, unit_price').eq('service_order_id', sourceId)
     const productIds = [...new Set((rows ?? []).map((r: any) => r.product_id).filter(Boolean))]
     const { data: prods } = productIds.length
       ? await admin.from('products').select('id, sku, unit, ncm, origem, cest, gtin, tributos_pct').eq('user_id', tenantId).in('id', productIds)
@@ -198,14 +218,14 @@ serve(async (req) => {
           : {}),
       }
     }).filter((i: any) => i.valorTotal > 0)
-    if (!itens.length) throw new UserError('A OS não tem produtos com valor para emitir NF-e')
+    if (!itens.length) throw new UserError(`${isSale ? 'A venda' : 'A OS'} não tem produtos com valor para emitir NF-e`)
     const subtotal = round2(itens.reduce((a: number, i: any) => a + i.valorTotal, 0))
     const desconto = round2(Math.min(Math.max(Number(body.discount) || 0, 0), subtotal))
     if (desconto >= subtotal) throw new UserError('O desconto não pode zerar o valor da nota')
 
     // ---- Trava de duplicidade / retomada (só quando a nota foi criada mas o envio falhou)
     const { data: resumable } = await admin.from('nfe_emissions').select('*')
-      .eq('service_order_id', os.id).eq('status', 'erro').not('bling_nfe_id', 'is', null)
+      .eq(sourceCol, sourceId).eq('status', 'erro').not('bling_nfe_id', 'is', null)
       .like('error', 'A nota foi criada%')
       .order('created_at', { ascending: false }).limit(1).maybeSingle()
 
@@ -214,10 +234,10 @@ serve(async (req) => {
       await admin.from('nfe_emissions').update({ status: 'processando', error: null, updated_at: new Date().toISOString() }).eq('id', emission.id)
     } else {
       const { data: created, error: insErr } = await admin.from('nfe_emissions').insert({
-        tenant_user_id: tenantId, service_order_id: os.id, valor: round2(subtotal - desconto), status: 'processando',
+        tenant_user_id: tenantId, [sourceCol]: sourceId, valor: round2(subtotal - desconto), status: 'processando',
       }).select('*').single()
       if (insErr) {
-        if ((insErr as any).code === '23505') throw new UserError('Já existe uma NF-e emitida ou em andamento para esta OS')
+        if ((insErr as any).code === '23505') throw new UserError(`Já existe uma NF-e emitida ou em andamento para ${label}`)
         throw insErr
       }
       emission = created

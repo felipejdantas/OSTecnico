@@ -8,12 +8,14 @@ import { Input } from './ui/Input';
 import { supabase } from '../lib/supabase';
 import { formatCurrency } from '../lib/orderFinance';
 
-interface Props {
+// Origem da nota: uma OS (só as peças) ou um Pedido de Venda (todos os produtos). Passe um dos dois.
+type Props = {
     open: boolean;
     onClose: () => void;
-    serviceOrderId: string;
-    osNumber?: string | number | null;
-}
+} & (
+    | { serviceOrderId: string; osNumber?: string | number | null; salesOrderId?: undefined; saleNumber?: undefined }
+    | { salesOrderId: string; saleNumber?: string | number | null; serviceOrderId?: undefined; osNumber?: undefined }
+);
 
 interface Emission {
     id: string;
@@ -25,7 +27,7 @@ interface Emission {
 }
 
 interface ItemLine {
-    id: string; // service_order_items.id
+    id: string; // service_order_items.id ou sale_items.id
     productId: string | null;
     name: string;
     quantity: number;
@@ -44,9 +46,18 @@ const STATUS_LABEL: Record<Emission['status'], string> = {
 
 const onlyDigits = (s: string | null | undefined) => (s ?? '').replace(/\D/g, '');
 
-// Painel de revisão + emissão de NF-e de PRODUTOS (só as peças da OS) via Bling.
+// Painel de revisão + emissão de NF-e de PRODUTOS (peças da OS ou produtos do Pedido de Venda) via Bling.
 // Separado do painel de NFS-e, como no Bling. NCM por item: vem do cadastro do produto e é gravado de volta.
-export function EmitNfeDrawer({ open, onClose, serviceOrderId, osNumber }: Props) {
+export function EmitNfeDrawer(props: Props) {
+    const { open, onClose, serviceOrderId, salesOrderId } = props;
+    const isSale = !!salesOrderId;
+    const sourceId = (salesOrderId ?? serviceOrderId)!;
+    const sourceCol = isSale ? 'sales_order_id' : 'service_order_id';
+    const sourceBody = isSale ? { salesOrderId } : { serviceOrderId };
+    const title = isSale
+        ? `Emitir NF-e${props.saleNumber ? ` · Venda #${props.saleNumber}` : ''}`
+        : `Emitir NF-e${props.osNumber ? ` · OS ${props.osNumber}` : ''}`;
+    const [extraCosts, setExtraCosts] = useState(0); // frete + outras despesas da venda (não entram na nota)
     const [loading, setLoading] = useState(true);
     const [emitting, setEmitting] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
@@ -70,7 +81,7 @@ export function EmitNfeDrawer({ open, onClose, serviceOrderId, osNumber }: Props
         setConfirmed(false);
         load();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [open, serviceOrderId]);
+    }, [open, sourceId]);
 
     const lookupCep = async (cepRaw: string) => {
         const cep = onlyDigits(cepRaw);
@@ -94,17 +105,27 @@ export function EmitNfeDrawer({ open, onClose, serviceOrderId, osNumber }: Props
     const load = async () => {
         setLoading(true);
         try {
+            // Venda não tem serviços: a consulta de serviços só roda para OS.
             const [{ data: os }, { data: rows }, { data: svc }, { data: em }] = await Promise.all([
-                supabase.from('service_orders')
-                    .select('customer_id, discount_type, discount_value, guest_name').eq('id', serviceOrderId).single(),
-                supabase.from('service_order_items')
-                    .select('id, product_id, product_name, quantity, unit_price').eq('service_order_id', serviceOrderId),
-                supabase.from('service_order_services')
-                    .select('quantity, price').eq('service_order_id', serviceOrderId),
+                isSale
+                    ? supabase.from('sales_orders')
+                        .select('customer_id, discount_type, discount_value, guest_name, freight, other_costs').eq('id', sourceId).single()
+                    : supabase.from('service_orders')
+                        .select('customer_id, discount_type, discount_value, guest_name').eq('id', sourceId).single(),
+                isSale
+                    ? supabase.from('sale_items')
+                        .select('id, product_id, product_name, quantity, unit_price').eq('sale_id', sourceId)
+                    : supabase.from('service_order_items')
+                        .select('id, product_id, product_name, quantity, unit_price').eq('service_order_id', sourceId),
+                isSale
+                    ? Promise.resolve({ data: [] as any[] })
+                    : supabase.from('service_order_services')
+                        .select('quantity, price').eq('service_order_id', sourceId),
                 supabase.from('nfe_emissions')
                     .select('id, status, numero, valor, link, error')
-                    .eq('service_order_id', serviceOrderId).order('created_at', { ascending: false }).limit(1),
+                    .eq(sourceCol, sourceId).order('created_at', { ascending: false }).limit(1),
             ]);
+            setExtraCosts(isSale ? Number((os as any)?.freight || 0) + Number((os as any)?.other_costs || 0) : 0);
 
             const productIds = [...new Set((rows ?? []).map((r: any) => r.product_id).filter(Boolean))] as string[];
             const ncmMap = new Map<string, string>();
@@ -172,7 +193,7 @@ export function EmitNfeDrawer({ open, onClose, serviceOrderId, osNumber }: Props
                 setForm((f) => ({ ...f, name: os?.guest_name || '' }));
             }
         } catch (e: any) {
-            toast.error('Erro ao carregar dados da OS: ' + e.message);
+            toast.error(`Erro ao carregar dados ${isSale ? 'da venda' : 'da OS'}: ` + e.message);
         } finally {
             setLoading(false);
         }
@@ -182,7 +203,7 @@ export function EmitNfeDrawer({ open, onClose, serviceOrderId, osNumber }: Props
         const { data: sessionData } = await supabase.auth.getSession();
         const { data, error } = await supabase.functions.invoke('bling-nfe', {
             body: {
-                action, serviceOrderId, customer: form, discount,
+                action, ...sourceBody, customer: form, discount,
                 ncm: Object.fromEntries(items.map((i) => [i.id, onlyDigits(i.ncm)])),
             },
             headers: { Authorization: `Bearer ${sessionData.session?.access_token}` },
@@ -199,7 +220,7 @@ export function EmitNfeDrawer({ open, onClose, serviceOrderId, osNumber }: Props
     const reloadEmission = async () => {
         const { data: em } = await supabase.from('nfe_emissions')
             .select('id, status, numero, valor, link, error')
-            .eq('service_order_id', serviceOrderId).order('created_at', { ascending: false }).limit(1);
+            .eq(sourceCol, sourceId).order('created_at', { ascending: false }).limit(1);
         setEmission((em?.[0] as Emission) ?? null);
     };
 
@@ -241,7 +262,7 @@ export function EmitNfeDrawer({ open, onClose, serviceOrderId, osNumber }: Props
         items.every((i) => onlyDigits(i.ncm).length === 8);
 
     return (
-        <Drawer open={open} onClose={onClose} title={`Emitir NF-e${osNumber ? ` · OS ${osNumber}` : ''}`}>
+        <Drawer open={open} onClose={onClose} title={title}>
             {loading ? (
                 <p className="text-sm text-gray-500">Carregando...</p>
             ) : alive ? (
@@ -265,7 +286,9 @@ export function EmitNfeDrawer({ open, onClose, serviceOrderId, osNumber }: Props
                 </div>
             ) : items.length === 0 ? (
                 <p className="text-sm text-gray-600">
-                    Esta OS não tem produtos (peças) com valor. A NF-e é só para produtos; serviços saem pela NFS-e.
+                    {isSale
+                        ? 'Esta venda não tem produtos com valor para emitir NF-e.'
+                        : 'Esta OS não tem produtos (peças) com valor. A NF-e é só para produtos; serviços saem pela NFS-e.'}
                 </p>
             ) : (
                 <div className="space-y-5">
@@ -277,7 +300,12 @@ export function EmitNfeDrawer({ open, onClose, serviceOrderId, osNumber }: Props
                     )}
                     {noCustomer && (
                         <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-                            Esta OS não tem cliente cadastrado (só nome avulso). Preencha CPF/CNPJ e endereço abaixo.
+                            {isSale ? 'Esta venda' : 'Esta OS'} não tem cliente cadastrado (só nome avulso). Preencha CPF/CNPJ e endereço abaixo.
+                        </div>
+                    )}
+                    {extraCosts > 0 && (
+                        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                            Frete e outras despesas da venda ({formatCurrency(extraCosts)}) não entram na nota: ela sai só com os produtos.
                         </div>
                     )}
 

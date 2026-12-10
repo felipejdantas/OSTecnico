@@ -12,7 +12,8 @@ type EmissionStatus = 'processando' | 'enviada' | 'emitida' | 'cancelada' | 'err
 
 interface Emission {
     id: string;
-    service_order_id: string;
+    service_order_id: string | null;
+    sales_order_id: string | null; // só NF-e: nota emitida a partir de um Pedido de Venda
     status: EmissionStatus;
     numero: string | null;
     valor: number;
@@ -28,6 +29,7 @@ type Kind = 'nfse' | 'nfe';
 interface Row extends Emission {
     kind: Kind;
     os_number: number | null;
+    sale_number: number | null;
     customer_name: string;
 }
 
@@ -77,35 +79,45 @@ export default function Invoices() {
                     .select('id, service_order_id, status, numero, valor, link, error, created_at, canceled_at, cancel_reason')
                     .order('created_at', { ascending: false }),
                 supabase.from(KIND_TABLE.nfe)
-                    .select('id, service_order_id, status, numero, valor, link, error, created_at')
+                    .select('id, service_order_id, sales_order_id, status, numero, valor, link, error, created_at')
                     .order('created_at', { ascending: false }),
             ]);
             if (nfse.error) throw nfse.error;
             if (nfe.error) throw nfe.error;
             const ems = [
-                ...(nfse.data ?? []).map((e: any) => ({ ...e, kind: 'nfse' as Kind })),
+                ...(nfse.data ?? []).map((e: any) => ({ ...e, sales_order_id: null, kind: 'nfse' as Kind })),
                 ...(nfe.data ?? []).map((e: any) => ({ ...e, kind: 'nfe' as Kind, canceled_at: null, cancel_reason: null })),
             ].sort((a, b) => b.created_at.localeCompare(a.created_at));
 
-            const osIds = [...new Set(ems.map((e) => e.service_order_id))];
-            const osMap = new Map<string, { os_number: number; customer_id: string | null; guest_name: string | null }>();
+            type Source = { number: number; customer_id: string | null; guest_name: string | null };
+            const osIds = [...new Set(ems.map((e) => e.service_order_id).filter(Boolean))] as string[];
+            const saleIds = [...new Set(ems.map((e) => e.sales_order_id).filter(Boolean))] as string[];
+            const osMap = new Map<string, Source>();
+            const saleMap = new Map<string, Source>();
+            const [{ data: orders }, { data: sales }] = await Promise.all([
+                osIds.length
+                    ? supabase.from('service_orders').select('id, os_number, customer_id, guest_name').in('id', osIds)
+                    : Promise.resolve({ data: [] as any[] }),
+                saleIds.length
+                    ? supabase.from('sales_orders').select('id, sale_number, customer_id, guest_name').in('id', saleIds)
+                    : Promise.resolve({ data: [] as any[] }),
+            ]);
+            (orders ?? []).forEach((o: any) => osMap.set(o.id, { number: o.os_number, customer_id: o.customer_id, guest_name: o.guest_name }));
+            (sales ?? []).forEach((s: any) => saleMap.set(s.id, { number: s.sale_number, customer_id: s.customer_id, guest_name: s.guest_name }));
+
             const custMap = new Map<string, string>();
-            if (osIds.length) {
-                const { data: orders } = await supabase.from('service_orders')
-                    .select('id, os_number, customer_id, guest_name').in('id', osIds);
-                (orders ?? []).forEach((o: any) => osMap.set(o.id, o));
-                const custIds = [...new Set((orders ?? []).map((o: any) => o.customer_id).filter(Boolean))];
-                if (custIds.length) {
-                    const { data: custs } = await supabase.from('customers').select('id, name, company_name').in('id', custIds as string[]);
-                    (custs ?? []).forEach((c: any) => custMap.set(c.id, c.company_name || c.name));
-                }
+            const custIds = [...new Set([...osMap.values(), ...saleMap.values()].map((o) => o.customer_id).filter(Boolean))] as string[];
+            if (custIds.length) {
+                const { data: custs } = await supabase.from('customers').select('id, name, company_name').in('id', custIds);
+                (custs ?? []).forEach((c: any) => custMap.set(c.id, c.company_name || c.name));
             }
             setRows(ems.map((e: any) => {
-                const o = osMap.get(e.service_order_id);
+                const o = e.sales_order_id ? saleMap.get(e.sales_order_id) : osMap.get(e.service_order_id);
                 return {
                     ...e,
                     valor: Number(e.valor),
-                    os_number: o?.os_number ?? null,
+                    os_number: e.sales_order_id ? null : o?.number ?? null,
+                    sale_number: e.sales_order_id ? o?.number ?? null : null,
                     customer_name: (o?.customer_id ? custMap.get(o.customer_id) : o?.guest_name) || '—',
                 } as Row;
             }));
@@ -134,7 +146,9 @@ export default function Invoices() {
     const refresh = async (row: Row) => {
         setRefreshingId(row.id);
         try {
-            const em = await call(row.kind, { action: 'status', serviceOrderId: row.service_order_id });
+            const em = await call(row.kind, row.sales_order_id
+                ? { action: 'status', salesOrderId: row.sales_order_id }
+                : { action: 'status', serviceOrderId: row.service_order_id });
             setRows((all) => all.map((r) => r.id === row.id ? { ...r, ...em, valor: Number(em.valor) } : r));
             toast.success('Situação atualizada');
         } catch (e: any) {
@@ -191,7 +205,7 @@ export default function Invoices() {
         <div className="space-y-4 sm:space-y-6">
             <div>
                 <h2 className="text-2xl font-bold text-dark">Notas Fiscais</h2>
-                <p className="text-sm text-gray-500">Notas emitidas pelo OSTecnico via Bling. Para emitir, use o menu ⋮ da OS.</p>
+                <p className="text-sm text-gray-500">Notas emitidas pelo OSTecnico via Bling. Para emitir, use o menu ⋮ da OS ou do Pedido de Venda.</p>
             </div>
 
             <div className="flex gap-2">
@@ -253,7 +267,7 @@ export default function Invoices() {
                                             <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${badge.cls}`}>{badge.label}</span>
                                         </div>
                                         <p className="text-sm text-gray-600 truncate">
-                                            {r.customer_name} · OS {r.os_number ?? '—'} · {fmtDate(r.created_at)}
+                                            {r.customer_name} · {r.sales_order_id ? `Venda #${r.sale_number ?? '—'}` : `OS ${r.os_number ?? '—'}`} · {fmtDate(r.created_at)}
                                         </p>
                                         {r.status === 'erro' && r.error && <p className="text-xs text-red-600">{r.error}</p>}
                                         {r.status === 'cancelada' && r.cancel_reason && (

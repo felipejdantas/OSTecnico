@@ -3,7 +3,7 @@ import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
-import { Plus, Search, Edit2, Trash2, ShoppingCart, Save, FileDown, MessageCircle, User, Calendar, AlertTriangle, UserPlus } from 'lucide-react';
+import { Plus, Search, Edit2, Trash2, ShoppingCart, Save, FileDown, MessageCircle, User, Calendar, AlertTriangle, UserPlus, Package } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { Card } from '../components/ui/Card';
@@ -11,6 +11,7 @@ import { SearchableSelect } from '../components/ui/SearchableSelect';
 import { DropdownMenu } from '../components/ui/DropdownMenu';
 import { WarrantyBadge } from '../components/WarrantyBadge';
 import { PaymentModal } from '../components/PaymentModal';
+import { EmitNfeDrawer } from '../components/EmitNfeDrawer';
 import SaleItemsSection, { type SaleItem } from '../components/SaleItemsSection';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -65,6 +66,7 @@ export default function SalesOrders() {
     const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>('nao_pago');
     const [isGuestMode, setIsGuestMode] = useState(false);
     const [paymentModalSale, setPaymentModalSale] = useState<any>(null);
+    const [nfeSale, setNfeSale] = useState<{ id: string; sale_number: number } | null>(null);
     const [searchTerm, setSearchTerm] = useState('');
     const [showOnlyMissingRecord, setShowOnlyMissingRecord] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -283,6 +285,11 @@ export default function SalesOrders() {
 
         try {
             const { error } = await supabase.from('sales_orders').delete().eq('id', id).eq('user_id', tenantId);
+            // 23503: a venda tem NF-e registrada (nfe_emissions), que precisa ficar guardada.
+            if (error?.code === '23503') {
+                toast.error('Esta venda tem NF-e registrada e não pode ser excluída.');
+                return;
+            }
             if (error) throw error;
             toast.success('Venda excluída com sucesso!');
             fetchSales();
@@ -676,6 +683,11 @@ export default function SalesOrders() {
                                                 onClick: () => handleEdit(sale),
                                             },
                                             {
+                                                label: 'Emitir NF-e',
+                                                icon: <Package className="w-4 h-4" />,
+                                                onClick: () => setNfeSale({ id: sale.id, sale_number: sale.sale_number }),
+                                            },
+                                            {
                                                 label: 'Excluir',
                                                 icon: <Trash2 className="w-4 h-4" />,
                                                 onClick: () => handleDelete(sale.id, sale.sale_number),
@@ -689,6 +701,15 @@ export default function SalesOrders() {
                     )}
                 </div>
             </Card>
+
+            {nfeSale && (
+                <EmitNfeDrawer
+                    open={!!nfeSale}
+                    onClose={() => setNfeSale(null)}
+                    salesOrderId={nfeSale.id}
+                    saleNumber={nfeSale.sale_number}
+                />
+            )}
 
             {paymentModalSale && (
                 <PaymentModal
