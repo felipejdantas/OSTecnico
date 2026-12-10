@@ -96,7 +96,11 @@ export default function Customers() {
         const valid = await trigger(getStepFields(step, personType));
         if (!valid) return;
         if (stepIndex === steps.length - 1) {
-            handleSubmit(onSubmit)();
+            // Se algum campo de outra etapa não passar na validação, avisa em vez de não fazer nada.
+            handleSubmit(onSubmit, (errs) => {
+                const first = Object.values(errs)[0];
+                toast.error('Confira os dados: ' + (first?.message || 'há um campo inválido em outra etapa'));
+            })();
         } else {
             setStep(steps[stepIndex + 1]);
         }
@@ -191,14 +195,16 @@ export default function Customers() {
     const handleEdit = (customer: any) => {
         setEditingId(customer.id);
         setValue('personType', customer.person_type === 'juridica' ? 'juridica' : 'fisica');
-        setValue('name', customer.name);
-        setValue('phone', customer.phone);
+        // `|| ''`: colunas nulas no banco (ex: CPF de pessoa jurídica) quebram o z.string() do schema.
+        // Como o CPF nem aparece nas etapas de PJ, o erro ficava invisível e o "Salvar" não fazia nada.
+        setValue('name', customer.name || '');
+        setValue('phone', customer.phone || '');
         setValue('email', customer.email || '');
-        setValue('cpf', customer.cpf);
-        setValue('cep', customer.cep);
-        setValue('address', customer.address);
-        setValue('number', customer.number);
-        setValue('complement', customer.complement);
+        setValue('cpf', customer.cpf || '');
+        setValue('cep', customer.cep || '');
+        setValue('address', customer.address || '');
+        setValue('number', customer.number || '');
+        setValue('complement', customer.complement || '');
         setValue('cnpj', customer.cnpj || '');
         setValue('companyName', customer.company_name || '');
         setValue('tradeName', customer.trade_name || '');
