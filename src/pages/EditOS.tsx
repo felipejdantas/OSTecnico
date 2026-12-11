@@ -4,7 +4,8 @@ import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
-import { Save, ArrowLeft, Lock, UserPlus, Copy, FileText, Package } from 'lucide-react';
+import { Save, ArrowLeft, Lock, UserPlus, Copy, FileText, Package, ShieldAlert } from 'lucide-react';
+import { fetchWarrantyOrigin, fetchWarrantyReturns, openWarrantyReturn, formatDateBR, type WarrantyOrigin, type WarrantyReturnRef } from '../lib/warrantyReturn';
 import { EmitNfseDrawer } from '../components/EmitNfseDrawer';
 import { EmitNfeDrawer } from '../components/EmitNfeDrawer';
 import { Button } from '../components/ui/Button';
@@ -105,6 +106,10 @@ export default function EditOS() {
     const [budgetApprovedAt, setBudgetApprovedAt] = useState<string | null>(null);
     const [isMarkingApproved, setIsMarkingApproved] = useState(false);
     const [isDuplicating, setIsDuplicating] = useState(false);
+    const [isOpeningWarranty, setIsOpeningWarranty] = useState(false);
+    // Esta OS é retorno em garantia de outra (origem) / outras OS são retorno desta.
+    const [warrantyOrigin, setWarrantyOrigin] = useState<WarrantyOrigin | null>(null);
+    const [warrantyReturns, setWarrantyReturns] = useState<WarrantyReturnRef[]>([]);
     const [showNfse, setShowNfse] = useState(false);
     const [showNfe, setShowNfe] = useState(false);
     // Snapshot of the financials as loaded, so onSubmit can tell whether the
@@ -221,6 +226,10 @@ export default function EditOS() {
 
             // Populate Photos
             setExistingPhotos(os.photos || []);
+
+            // Retorno em garantia: de onde esta OS veio e/ou quais retornos ela teve.
+            setWarrantyOrigin(os.warranty_of_order_id ? await fetchWarrantyOrigin(tenantId, os.warranty_of_order_id) : null);
+            setWarrantyReturns(await fetchWarrantyReturns(os.id));
 
         } catch (error) {
             console.error('Error fetching data:', error);
@@ -402,6 +411,12 @@ export default function EditOS() {
                 problem_resolution,
                 ...osData
             } = originalOS;
+            // Duplicata é OS comum, não retorno em garantia.
+            if (osData.warranty_of_order_id) {
+                osData.warranty_days = null;
+                osData.warranty_notes = null;
+            }
+            delete osData.warranty_of_order_id;
 
             const { data: newOS, error: insertError } = await supabase
                 .from('service_orders')
@@ -427,6 +442,22 @@ export default function EditOS() {
             toast.error('Erro ao duplicar OS: ' + (error.message || 'Erro desconhecido'));
         } finally {
             setIsDuplicating(false);
+        }
+    };
+
+    const startWarrantyReturn = async () => {
+        if (!tenantId || !id) return;
+        setIsOpeningWarranty(true);
+        try {
+            const newOS = await openWarrantyReturn(tenantId, id);
+            if (!newOS) return;
+            toast.success(`Retorno em garantia aberto! Abrindo a OS #${newOS.os_number}...`);
+            navigate(`/editar-os/${newOS.id}`, { replace: true });
+        } catch (error: any) {
+            console.error('Error opening warranty return:', error);
+            toast.error('Erro ao abrir retorno em garantia: ' + (error.message || 'Erro desconhecido'));
+        } finally {
+            setIsOpeningWarranty(false);
         }
     };
 
@@ -467,7 +498,13 @@ export default function EditOS() {
                         <div>
                             <div className="flex items-center gap-2 flex-wrap">
                                 <h2 className="text-xl sm:text-2xl font-bold text-dark">Editar Ordem de Serviço</h2>
-                                <WarrantyBadge completedDate={watchedCompletedDate} warrantyDays={watchedWarrantyDays} />
+                                {warrantyOrigin ? (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-violet-100 text-violet-700">
+                                        <ShieldAlert className="w-3 h-3" /> Garantia da OS #{warrantyOrigin.os_number}
+                                    </span>
+                                ) : (
+                                    <WarrantyBadge completedDate={watchedCompletedDate} warrantyDays={watchedWarrantyDays} />
+                                )}
                                 <DaysInShopBadge entryDate={watchedEntryDate} status={watchedStatus} />
                             </div>
                             <p className="text-sm text-gray-500">Edite todas as informações da OS</p>
@@ -494,6 +531,19 @@ export default function EditOS() {
                             <Package className="w-4 h-4 mr-2" />
                             NF-e
                         </Button>
+                        {originalStatus === 'entregue' && (
+                            <Button
+                                variant="outline"
+                                type="button"
+                                onClick={startWarrantyReturn}
+                                disabled={isOpeningWarranty}
+                                title="O cliente voltou com o equipamento: abre uma OS nova de retorno em garantia ligada a esta"
+                                className="text-violet-700 border-violet-200 hover:bg-violet-50"
+                            >
+                                <ShieldAlert className="w-4 h-4 mr-2" />
+                                {isOpeningWarranty ? 'Abrindo...' : 'Retorno em garantia'}
+                            </Button>
+                        )}
                         <Button variant="outline" type="button" onClick={duplicateOS} disabled={isDuplicating}>
                             <Copy className="w-4 h-4 mr-2" />
                             {isDuplicating ? 'Duplicando...' : 'Duplicar'}
@@ -504,6 +554,41 @@ export default function EditOS() {
                         </Button>
                     </div>
                 </div>
+
+                {warrantyOrigin && (
+                    <div className="flex items-start gap-2 p-3 rounded-xl bg-violet-50 border border-violet-200 text-violet-800 text-sm">
+                        <ShieldAlert className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                        <div>
+                            <strong>Retorno em garantia</strong> da{' '}
+                            <button type="button" onClick={() => navigate(`/editar-os/${warrantyOrigin.id}`)} className="font-semibold underline">
+                                OS #{warrantyOrigin.os_number}
+                            </button>
+                            .{' '}
+                            {warrantyOrigin.info.status === 'dentro' && <>Garantia válida até {formatDateBR(warrantyOrigin.info.expiryDate)} ({warrantyOrigin.info.daysRemaining} dias restantes).</>}
+                            {warrantyOrigin.info.status === 'fora' && <span className="text-red-700 font-semibold">Garantia vencida em {formatDateBR(warrantyOrigin.info.expiryDate)}.</span>}
+                            {warrantyOrigin.info.status === 'sem_dados' && <>A OS original não tem prazo de garantia registrado.</>}
+                            {' '}A garantia não reinicia com esta OS.
+                        </div>
+                    </div>
+                )}
+
+                {warrantyReturns.length > 0 && (
+                    <div className="flex items-start gap-2 p-3 rounded-xl bg-violet-50 border border-violet-200 text-violet-800 text-sm">
+                        <ShieldAlert className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                        <div>
+                            Este equipamento retornou em garantia:{' '}
+                            {warrantyReturns.map((r, i) => (
+                                <span key={r.id}>
+                                    {i > 0 && ', '}
+                                    <button type="button" onClick={() => navigate(`/editar-os/${r.id}`)} className="font-semibold underline">
+                                        OS #{r.os_number}
+                                    </button>
+                                    {' '}({getStatusConfig(r.status).shortLabel})
+                                </span>
+                            ))}
+                        </div>
+                    </div>
+                )}
 
                 {isLocked && (
                     <div className="flex items-center gap-2 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-sm">
@@ -714,7 +799,7 @@ export default function EditOS() {
                         <Card>
                             <div className="flex items-center gap-2 mb-4 flex-wrap">
                                 <h3 className="font-semibold text-base sm:text-lg">Garantia</h3>
-                                <WarrantyBadge completedDate={watchedCompletedDate} warrantyDays={watchedWarrantyDays} />
+                                {!warrantyOrigin && <WarrantyBadge completedDate={watchedCompletedDate} warrantyDays={watchedWarrantyDays} />}
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <Input
@@ -736,7 +821,9 @@ export default function EditOS() {
                                 </div>
                             </div>
                             <p className="text-xs text-gray-400 mt-2">
-                                A contagem da garantia começa na "Data de Finalização" acima.
+                                {warrantyOrigin
+                                    ? `Retorno em garantia: o prazo continua contando da OS #${warrantyOrigin.os_number}. Deixe os dias em 0 para não criar uma garantia nova.`
+                                    : 'A contagem da garantia começa na "Data de Finalização" acima.'}
                             </p>
                         </Card>
 

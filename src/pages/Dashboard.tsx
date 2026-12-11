@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Package, FileText, User, Calendar, Star, PenTool, FileDown, Edit, Copy, Trash2, MessageCircle, Mail, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, AlertTriangle, X, Search, Calculator, Repeat } from 'lucide-react';
+import { Package, FileText, User, Calendar, Star, PenTool, FileDown, Edit, Copy, Trash2, MessageCircle, Mail, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, AlertTriangle, X, Search, Calculator, Repeat, ShieldAlert } from 'lucide-react';
+import { openWarrantyReturn } from '../lib/warrantyReturn';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { DropdownMenu } from '../components/ui/DropdownMenu';
@@ -53,6 +54,8 @@ type ServiceOrder = {
     client_signed_at: string | null;
     budget_approved_at: string | null;
     hasPaymentRecord: boolean;
+    // Retorno em garantia: número da OS original (preenchido à parte em fetchOrders).
+    warrantyOfOsNumber: number | null;
 };
 
 type OverdueBudget = { order: ServiceOrder; diagnosisStartedAt: Date; hoursOverdue: number };
@@ -433,6 +436,19 @@ export default function Dashboard() {
                 setRawServiceRows((servicesData || []).map((s: any) => ({ name: s.service_name, quantity: s.quantity, price: s.price, created_at: s.created_at })));
             }
 
+            // Retorno em garantia: consulta separada e tolerante a erro, para a lista
+            // continuar funcionando mesmo antes da migration da coluna ser aplicada.
+            const warrantyOf = new Map<string, string>();
+            const { data: warrantyLinks, error: warrantyError } = await supabase
+                .from('service_orders')
+                .select('id, warranty_of_order_id')
+                .eq('user_id', tenantId)
+                .not('warranty_of_order_id', 'is', null);
+            if (!warrantyError) {
+                for (const w of warrantyLinks || []) warrantyOf.set(w.id, w.warranty_of_order_id);
+            }
+            const osNumberById = new Map<string, number>(fetchedOrders.map((o: any) => [o.id, o.os_number]));
+
             const enrichedOrders: ServiceOrder[] = fetchedOrders.map((o: any) => {
                 const itemsTotal = (itemsByOrder[o.id] || []).reduce((sum, i) => sum + i.quantity * i.unit_price, 0);
                 const servicesTotal = (servicesByOrder[o.id] || []).reduce((sum, s) => sum + s.quantity * s.price, 0);
@@ -444,7 +460,13 @@ export default function Dashboard() {
                     freight: o.freight || 0,
                     urgencyFee: o.urgency_fee || 0,
                 });
-                return { ...o, total, hasPaymentRecord: legOrderIds.has(o.id) };
+                const originId = warrantyOf.get(o.id);
+                return {
+                    ...o,
+                    total,
+                    hasPaymentRecord: legOrderIds.has(o.id),
+                    warrantyOfOsNumber: originId ? (osNumberById.get(originId) ?? null) : null,
+                };
             });
 
             setOrders(enrichedOrders);
@@ -545,6 +567,12 @@ export default function Dashboard() {
                 problem_resolution,
                 ...osData
             } = originalOS;
+            // Duplicata é OS comum, não retorno em garantia.
+            if (osData.warranty_of_order_id) {
+                osData.warranty_days = null;
+                osData.warranty_notes = null;
+            }
+            delete osData.warranty_of_order_id;
 
             // 3. Insert new OS
             const { error: insertError } = await supabase
@@ -570,6 +598,19 @@ export default function Dashboard() {
         } catch (error: any) {
             console.error('Error duplicating OS:', error);
             toast.error('Erro ao duplicar OS: ' + (error.message || 'Erro desconhecido'));
+        }
+    };
+
+    const startWarrantyReturn = async (orderId: string) => {
+        if (!tenantId) return;
+        try {
+            const newOS = await openWarrantyReturn(tenantId, orderId);
+            if (!newOS) return;
+            toast.success(`Retorno em garantia aberto: OS #${newOS.os_number}`);
+            navigate(`/editar-os/${newOS.id}`);
+        } catch (error: any) {
+            console.error('Error opening warranty return:', error);
+            toast.error('Erro ao abrir retorno em garantia: ' + (error.message || 'Erro desconhecido'));
         }
     };
 
@@ -628,6 +669,9 @@ export default function Dashboard() {
                 urgency_fee: data.urgency_fee || 0,
                 warranty_days: data.warranty_days,
                 warranty_notes: data.warranty_notes,
+                warranty_return_of: data.warranty_of_order_id
+                    ? (orders.find(o => o.id === data.warranty_of_order_id)?.os_number ?? null)
+                    : null,
                 company: companyData || undefined,
             });
         } catch (error: any) {
@@ -967,6 +1011,11 @@ export default function Dashboard() {
                                         <div className="flex-1 min-w-0">
                                             <div className="flex items-center gap-2 mb-2 flex-wrap">
                                                 <span className="font-bold text-primary-cyan text-lg">OS #{order.os_number}</span>
+                                                {order.warrantyOfOsNumber && (
+                                                    <span title={`Retorno em garantia da OS #${order.warrantyOfOsNumber}`} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-700">
+                                                        <ShieldAlert className="w-3 h-3" /> Garantia · OS #{order.warrantyOfOsNumber}
+                                                    </span>
+                                                )}
                                                 <select
                                                     value={order.status}
                                                     onChange={(e) => quickChangeStatus(order.id, e.target.value as OrderStatus)}
@@ -1004,7 +1053,7 @@ export default function Dashboard() {
                                                     <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-700">
                                                         Orçamento aprovado
                                                     </span>
-                                                ) : order.status !== 'entregue' && order.status !== 'cancelado' && order.status !== 'devolucao' && (
+                                                ) : !order.warrantyOfOsNumber && order.status !== 'entregue' && order.status !== 'cancelado' && order.status !== 'devolucao' && (
                                                     <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700">
                                                         Orçamento pendente
                                                     </span>
@@ -1112,6 +1161,11 @@ export default function Dashboard() {
                                                     label: 'Emitir NF-e (produtos)',
                                                     icon: <Package className="w-4 h-4" />,
                                                     onClick: () => setNfeOrder({ id: order.id, os_number: order.os_number }),
+                                                }] : []),
+                                                ...(order.status === 'entregue' ? [{
+                                                    label: 'Retorno em garantia',
+                                                    icon: <ShieldAlert className="w-4 h-4" />,
+                                                    onClick: () => startWarrantyReturn(order.id),
                                                 }] : []),
                                                 {
                                                     label: 'Duplicar',

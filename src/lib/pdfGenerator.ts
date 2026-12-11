@@ -83,6 +83,10 @@ type OSData = {
     // over the shop-wide company.warranty_days default used only as a fallback.
     warranty_days?: number | null;
     warranty_notes?: string | null;
+    // Retorno em garantia: número da OS original. Quando preenchido, o PDF
+    // mostra a referência e NÃO usa o prazo padrão da loja (a garantia não
+    // reinicia; o texto com a validade vem em warranty_notes).
+    warranty_return_of?: number | null;
     company?: CompanyInfo;
 };
 
@@ -131,6 +135,10 @@ export async function generateOSPDF(osData: OSData) {
     const customer = Array.isArray(osData.customer) ? osData.customer[0] : osData.customer;
     const technician = Array.isArray(osData.technician) ? osData.technician[0] : osData.technician;
     const company = osData.company;
+    const isWarrantyReturn = !!osData.warranty_return_of;
+    // Prazo de garantia mostrado nas tabelas e na seção Garantia. Num retorno em
+    // garantia não há prazo novo, então não cai no padrão da loja.
+    const orderWarrantyDays = isWarrantyReturn ? null : (osData.warranty_days || company?.warranty_days);
 
     const ensureSpace = (needed: number) => {
         if (yPos + needed > pageHeight - 22) {
@@ -179,7 +187,7 @@ export async function generateOSPDF(osData: OSData) {
     const formatDate = (d?: string | null) => d ? new Date(d + 'T00:00:00').toLocaleDateString('pt-BR') : null;
 
     doc.setFillColor(240, 240, 240);
-    doc.rect(15, yPos, pageWidth - 30, osData.equipment_type ? 16 : 11, 'F');
+    doc.rect(15, yPos, pageWidth - 30, osData.equipment_type || osData.warranty_return_of ? 16 : 11, 'F');
     doc.setTextColor(brandColor[0], brandColor[1], brandColor[2]);
     doc.setFontSize(15);
     doc.setFont('helvetica', 'bold');
@@ -198,7 +206,15 @@ export async function generateOSPDF(osData: OSData) {
         yPos + 7,
         { align: 'right' }
     );
-    yPos += (osData.equipment_type ? 16 : 11) + 8;
+    if (isWarrantyReturn) {
+        doc.setTextColor(109, 40, 217);
+        doc.setFontSize(9);
+        doc.setFont('helvetica', 'bold');
+        doc.text(`RETORNO EM GARANTIA DA OS Nº ${osData.warranty_return_of}`, pageWidth - 18, yPos + 13, { align: 'right' });
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(100);
+    }
+    yPos += (osData.equipment_type || isWarrantyReturn ? 16 : 11) + 8;
 
     // ---- Client block (full width) ----
     const clientLines = [
@@ -359,7 +375,7 @@ export async function generateOSPDF(osData: OSData) {
                 String(s.quantity),
                 formatCurrency(s.price),
                 formatCurrency(s.quantity * s.price),
-                formatWarrantyForClient(osData.warranty_days || company?.warranty_days) ?? '-',
+                formatWarrantyForClient(orderWarrantyDays) ?? '-',
             ]),
             theme: 'striped',
             headStyles: { fillColor: darkGray, textColor: 255 },
@@ -380,7 +396,7 @@ export async function generateOSPDF(osData: OSData) {
                 String(i.quantity),
                 formatCurrency(i.unit_price),
                 formatCurrency(i.quantity * i.unit_price),
-                formatWarrantyForClient(i.warranty_days || osData.warranty_days || company?.warranty_days) ?? '-',
+                formatWarrantyForClient(i.warranty_days || orderWarrantyDays) ?? '-',
             ]),
             theme: 'striped',
             headStyles: { fillColor: darkGray, textColor: 255 },
@@ -429,8 +445,8 @@ export async function generateOSPDF(osData: OSData) {
     }
 
     // ---- Payment & warranty info ----
-    const effectiveWarrantyDays = osData.warranty_days || company?.warranty_days;
-    if (company?.pix_key || company?.bank_details || company?.warranty_text || effectiveWarrantyDays) {
+    const effectiveWarrantyDays = orderWarrantyDays;
+    if (company?.pix_key || company?.bank_details || company?.warranty_text || effectiveWarrantyDays || isWarrantyReturn) {
         if (company?.pix_key || company?.bank_details) {
             ensureSpace(25);
             yPos = drawSectionBar(doc, 15, pageWidth - 30, yPos, 'Pagamento');
@@ -448,9 +464,9 @@ export async function generateOSPDF(osData: OSData) {
             }
             yPos += 5;
         }
-        if (company?.warranty_text || effectiveWarrantyDays) {
+        if (company?.warranty_text || effectiveWarrantyDays || isWarrantyReturn) {
             ensureSpace(20);
-            yPos = drawSectionBar(doc, 15, pageWidth - 30, yPos, 'Garantia');
+            yPos = drawSectionBar(doc, 15, pageWidth - 30, yPos, isWarrantyReturn ? 'Garantia (retorno)' : 'Garantia');
             doc.setFont('helvetica', 'bold');
             doc.setFontSize(9);
             doc.setTextColor(0);

@@ -22,12 +22,14 @@ type Props = {
     companyPhone?: string | null;
     warrantyDays?: number | null;
     warrantyText?: string | null;
+    // Retorno em garantia: substitui o "N meses corridos" por este aviso.
+    warrantyNotice?: string | null;
 };
 
 export function PublicBudget({
     items, services, discountType, discountValue, freight, urgencyFee,
     budgetApprovedAt, canApprove, isApproving, onApprove,
-    pixKey, bankDetails, companyPhone, warrantyDays, warrantyText,
+    pixKey, bankDetails, companyPhone, warrantyDays, warrantyText, warrantyNotice,
 }: Props) {
     const itemsTotal = items.reduce((sum, i) => sum + i.quantity * (i.unit_price ?? 0), 0);
     const servicesTotal = services.reduce((sum, s) => sum + s.quantity * (s.price ?? 0), 0);
@@ -124,7 +126,7 @@ export function PublicBudget({
                 </div>
             )}
 
-            {(warrantyDays || warrantyText) && (
+            {(warrantyDays || warrantyText || warrantyNotice) && (
                 <div className="mt-4 text-sm">
                     <div className="bg-gray-100 -mx-6 px-6 py-2 mb-3">
                         <h3 className="font-bold text-gray-800 text-xs uppercase tracking-wide">Garantia</h3>
@@ -132,7 +134,7 @@ export function PublicBudget({
                     <div className="flex gap-2">
                         <ShieldCheck className="w-4 h-4 text-primary-cyan flex-shrink-0 mt-0.5" />
                         <div>
-                            <span className="font-semibold text-gray-900">{formatWarrantyForClient(warrantyDays) ? `${formatWarrantyForClient(warrantyDays)} corridos` : 'Condições da garantia'}</span>
+                            <span className="font-semibold text-gray-900">{warrantyNotice || (formatWarrantyForClient(warrantyDays) ? `${formatWarrantyForClient(warrantyDays)} corridos` : 'Condições da garantia')}</span>
                             {warrantyText && <p className="text-gray-600 text-xs mt-0.5">{warrantyText}</p>}
                         </div>
                     </div>

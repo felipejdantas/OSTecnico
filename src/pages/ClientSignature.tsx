@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { CheckCircle, AlertCircle, X, MapPin, Phone, Mail, Calendar, FileText, FileDown } from 'lucide-react';
+import { CheckCircle, AlertCircle, X, MapPin, Phone, Mail, Calendar, FileText, FileDown, ShieldAlert } from 'lucide-react';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { SignaturePad, type SignaturePadRef } from '../components/SignaturePad';
@@ -12,6 +12,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import { getStatusConfig } from '../lib/orderStatus';
 import { generateOSPDF } from '../lib/pdfGenerator';
+import { warrantyReturnClientText } from '../lib/warrantyReturn';
 
 // Only surfaces items with a problem, so the client's attention goes straight
 // to what actually needs fixing instead of a long list of "OK" rows.
@@ -37,6 +38,7 @@ const ChecklistView = ({ title, items }: { title: string, items: any[] }) => {
 };
 
 type HistoryEntry = { status: string; note: string | null; created_at: string };
+type WarrantyReturnInfo = { original_os_number: number; original_completed_date: string | null; valid_until: string | null };
 type NoteEntry = { note: string; created_at: string };
 
 export default function ClientSignature() {
@@ -61,6 +63,25 @@ export default function ClientSignature() {
     const [isApproving, setIsApproving] = useState(false);
     const [isDownloadingPDF, setIsDownloadingPDF] = useState(false);
     const sigPadRef = useRef<SignaturePadRef>(null);
+    // Retorno em garantia: referência da OS original (null = OS comum).
+    const [warrantyReturn, setWarrantyReturn] = useState<WarrantyReturnInfo | null>(null);
+    // O PDF só pode sair depois de saber se é retorno (senão sairia com o prazo padrão da loja).
+    const [warrantyChecked, setWarrantyChecked] = useState(false);
+    const osLoaded = !!os;
+
+    useEffect(() => {
+        if (!token || !osLoaded) return;
+        (async () => {
+            // Erro (ex.: função ainda não criada no banco) = trata como OS comum.
+            const { data, error } = await supabase.rpc('get_public_order_warranty_return', { p_token: token });
+            setWarrantyReturn(!error && data && data.length > 0 ? data[0] : null);
+            setWarrantyChecked(true);
+        })();
+    }, [token, osLoaded]);
+
+    const warrantyReturnText = warrantyReturn
+        ? warrantyReturnClientText(warrantyReturn.original_os_number, warrantyReturn.valid_until)
+        : null;
 
     const fetchOrder = useCallback(async () => {
         if (!token) return null;
@@ -297,7 +318,9 @@ export default function ClientSignature() {
                 freight: os.freight || 0,
                 urgency_fee: os.urgency_fee || 0,
                 warranty_days: os.warranty_days,
-                warranty_notes: os.warranty_notes,
+                // Retorno: texto calculado agora (a data da OS original pode ter sido corrigida).
+                warranty_notes: warrantyReturnText || os.warranty_notes,
+                warranty_return_of: warrantyReturn?.original_os_number ?? null,
                 company: {
                     company_name: os.company_name,
                     cnpj: os.company_cnpj,
@@ -430,7 +453,7 @@ export default function ClientSignature() {
                         variant="outline"
                         size="sm"
                         onClick={downloadPDF}
-                        disabled={isDownloadingPDF}
+                        disabled={isDownloadingPDF || !warrantyChecked}
                         className="mt-4 touch-manipulation"
                     >
                         <FileDown className="w-4 h-4 mr-2" />
@@ -451,6 +474,20 @@ export default function ClientSignature() {
                 {needsSignature && !justSigned && (
                     <Card className="bg-primary-cyan/5 border-primary-cyan/20 text-sm text-gray-700">
                         Revise abaixo os dados da sua Ordem de Serviço. No final desta página, confirme sua assinatura para dar continuidade ao atendimento.
+                    </Card>
+                )}
+
+                {warrantyReturn && (
+                    <Card className="bg-violet-50 border-violet-200 flex items-start gap-3">
+                        <ShieldAlert className="w-6 h-6 text-violet-600 flex-shrink-0 mt-0.5" />
+                        <div>
+                            <p className="font-semibold text-violet-800">Retorno em garantia da OS #{warrantyReturn.original_os_number}</p>
+                            <p className="text-sm text-violet-700">
+                                {warrantyReturn.valid_until
+                                    ? `A garantia não reinicia: continua valendo até ${new Date(warrantyReturn.valid_until + 'T00:00:00').toLocaleDateString('pt-BR')}, conforme a OS original.`
+                                    : 'A garantia não reinicia: continua contando da OS original.'}
+                            </p>
+                        </div>
                     </Card>
                 )}
 
@@ -589,7 +626,8 @@ export default function ClientSignature() {
                     pixKey={os.company_pix_key}
                     bankDetails={os.company_bank_details}
                     companyPhone={os.company_phone}
-                    warrantyDays={os.warranty_days || os.company_warranty_days}
+                    warrantyDays={warrantyReturn ? null : (os.warranty_days || os.company_warranty_days)}
+                    warrantyNotice={warrantyReturn ? `Retorno em garantia da OS Nº ${warrantyReturn.original_os_number} (sem nova garantia)` : null}
                     warrantyText={os.company_warranty_text}
                 />
 

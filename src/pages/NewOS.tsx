@@ -19,6 +19,7 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { STATUS_STEPS, STATUS_CONFIG } from '../lib/orderStatus';
 import type { DiscountType } from '../lib/orderFinance';
+import { PHYSICAL_CONDITION_ITEMS, OPERATING_CONDITION_ITEMS, TECHNICAL_TESTS_ITEMS } from '../lib/checklistDefaults';
 
 // Local calendar date (YYYY-MM-DD), not UTC — toISOString() would roll the
 // date forward in the evening for UTC-3.
@@ -64,40 +65,6 @@ type OSForm = z.output<typeof osSchema>;
 export const EQUIPMENT_TYPES = ['Notebook', 'Desktop', 'All-in-One', 'Console', 'Impressora', 'Placa-mãe', 'Placa de vídeo', 'Outro'];
 
 // Checklist items based on provided images
-const PHYSICAL_CONDITION_ITEMS = [
-    'Tampa superior',
-    'Moldura da tela',
-    'Tela',
-    'Teclado',
-    'Touchpad',
-    'Dobradiças',
-    'Carcaça inferior',
-    'Parafusos faltando',
-    'Portas USB',
-    'Porta HDMI / VGA',
-    'Porta de áudio (P2)',
-];
-
-const OPERATING_CONDITION_ITEMS = [
-    'Liga normalmente',
-    'Bateria carrega',
-    'Bateria segura carga',
-    'Bateria estufada',
-    'Desempenho lento/travando',
-    'Wi-Fi funciona',
-    'Bluetooth funciona',
-    'Som',
-    'Webcam',
-];
-
-const TECHNICAL_TESTS_ITEMS = [
-    'Fonte funcionando',
-    'Tensão correta',
-    'RAM',
-    'SSD/HD (SMART)',
-    'Temperatura normal BIOS',
-    'Cooler funcionando',
-];
 
 export default function NewOS() {
     const { tenantId } = useAuth();
