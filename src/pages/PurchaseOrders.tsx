@@ -3,7 +3,7 @@ import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
-import { Plus, Search, Edit2, Trash2, Truck, Save, PackageCheck, Wallet, CheckCircle2, UserPlus, Undo2, Eye } from 'lucide-react';
+import { Plus, Search, Edit2, Trash2, Truck, Save, PackageCheck, Wallet, CheckCircle2, UserPlus, Undo2, Eye, RotateCcw } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { Card } from '../components/ui/Card';
@@ -15,6 +15,8 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { formatCurrency } from '../lib/orderFinance';
 import { matchesSearchFields } from '../lib/search';
+import { PurchaseReturnDrawer } from '../components/PurchaseReturnDrawer';
+import { purchaseTotal, fetchSupplierCredits } from '../lib/purchaseReturns';
 
 // Local calendar date (YYYY-MM-DD), not UTC — toISOString() would roll the
 // date forward in the evening for any timezone behind UTC (like Brazil's
@@ -32,6 +34,7 @@ const purchaseSchema = z.object({
     expectedDate: z.string().optional(),
     discountValue: z.coerce.number().min(0, 'Valor inválido').optional(),
     freight: z.coerce.number().min(0, 'Valor inválido').optional(),
+    creditUsed: z.coerce.number().min(0, 'Valor inválido').optional(),
 });
 
 type PurchaseFormInput = z.input<typeof purchaseSchema>;
@@ -49,6 +52,10 @@ export default function PurchaseOrders() {
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [isActionLoading, setIsActionLoading] = useState(false);
     const [viewingId, setViewingId] = useState<string | null>(null);
+    const [returnFor, setReturnFor] = useState<any | null>(null);
+    const [detailsRefreshKey, setDetailsRefreshKey] = useState(0);
+    // Saldo de crédito por fornecedor (devoluções em crédito - crédito já usado).
+    const [supplierCredits, setSupplierCredits] = useState<Record<string, number>>({});
 
     const [isNewSupplierOpen, setIsNewSupplierOpen] = useState(false);
     const [newSupplierName, setNewSupplierName] = useState('');
@@ -70,12 +77,21 @@ export default function PurchaseOrders() {
         await fetchPurchases();
     };
 
+    const refreshCredits = async () => {
+        if (!tenantId) return;
+        try {
+            setSupplierCredits(await fetchSupplierCredits(tenantId));
+        } catch (error) {
+            console.error('Error fetching supplier credits:', error);
+        }
+    };
+
     const fetchPurchases = async () => {
         if (!tenantId) return;
 
         const { data: purchasesData, error } = await supabase
             .from('purchase_orders')
-            .select('id, purchase_number, purchase_date, expected_date, discount_value, freight, status, stock_added, account_added, supplier_id, suppliers (name)')
+            .select('id, purchase_number, purchase_date, expected_date, discount_value, freight, credit_used, status, stock_added, account_added, supplier_id, suppliers (name)')
             .eq('user_id', tenantId)
             .order('purchase_date', { ascending: false })
             .order('purchase_number', { ascending: false });
@@ -87,24 +103,43 @@ export default function PurchaseOrders() {
 
         const list = purchasesData || [];
         const purchaseIds = list.map((p: any) => p.id);
-        let itemsByPurchase: Record<string, { quantity: number; unit_price: number }[]> = {};
+        const itemsByPurchase: Record<string, { quantity: number; unit_price: number }[]> = {};
+        const returnsByPurchase: Record<string, { resolution: string; amount: number; status: string }[]> = {};
         if (purchaseIds.length > 0) {
-            const { data: itemsData } = await supabase
-                .from('purchase_order_items')
-                .select('purchase_order_id, quantity, unit_price')
-                .in('purchase_order_id', purchaseIds);
+            const [{ data: itemsData }, { data: returnsData }] = await Promise.all([
+                supabase
+                    .from('purchase_order_items')
+                    .select('purchase_order_id, quantity, unit_price')
+                    .in('purchase_order_id', purchaseIds),
+                supabase
+                    .from('purchase_returns')
+                    .select('purchase_order_id, resolution, amount, status')
+                    .in('purchase_order_id', purchaseIds),
+            ]);
             for (const item of itemsData || []) {
                 (itemsByPurchase[item.purchase_order_id] ||= []).push(item);
+            }
+            for (const r of returnsData || []) {
+                (returnsByPurchase[r.purchase_order_id] ||= []).push(r);
             }
         }
 
         const computed = list.map((p: any) => {
             const itemsTotal = (itemsByPurchase[p.id] || []).reduce((sum, i) => sum + i.quantity * i.unit_price, 0);
-            const total = Math.max(0, itemsTotal - (p.discount_value || 0) + (p.freight || 0));
-            return { ...p, total };
+            const returns = returnsByPurchase[p.id] || [];
+            const abatimentos = returns.filter(r => r.resolution === 'abatimento').reduce((sum, r) => sum + Number(r.amount), 0);
+            const total = purchaseTotal(itemsTotal, p.discount_value, p.freight, Number(p.credit_used) || 0, abatimentos);
+            return {
+                ...p,
+                total,
+                abatimentos,
+                returns_count: returns.length,
+                returns_pending: returns.filter(r => r.status === 'aguardando').length,
+            };
         });
 
         setPurchases(computed);
+        await refreshCredits();
     };
 
     const createSupplier = async () => {
@@ -135,6 +170,7 @@ export default function PurchaseOrders() {
         setValue('expectedDate', purchase.expected_date || '');
         setValue('discountValue', purchase.discount_value || 0);
         setValue('freight', purchase.freight || 0);
+        setValue('creditUsed', Number(purchase.credit_used) || 0);
 
         const { data: purchaseItems } = await supabase
             .from('purchase_order_items')
@@ -152,7 +188,7 @@ export default function PurchaseOrders() {
         setEditingStatus(null);
         setItems([]);
         setIsNewSupplierOpen(false);
-        reset({ purchaseDate: toDateStr(new Date()) });
+        reset({ purchaseDate: toDateStr(new Date()), creditUsed: 0 });
     };
 
     const onSubmit = async (data: PurchaseForm) => {
@@ -162,9 +198,25 @@ export default function PurchaseOrders() {
             return;
         }
 
+        const creditUsed = Number(data.creditUsed) || 0;
+        if (creditUsed > 0) {
+            const available = creditAvailableFor(data.supplierId);
+            if (creditUsed > available + 0.005) {
+                toast.error(`Crédito usado maior que o disponível com este fornecedor (${formatCurrency(available)}).`);
+                return;
+            }
+            // Crédito acima do valor do pedido zeraria o total e a sobra sumiria do saldo.
+            const beforeCredit = purchaseTotal(itemsSubtotal, Number(data.discountValue) || 0, Number(data.freight) || 0, 0, editingAbatimentos);
+            if (creditUsed > beforeCredit + 0.005) {
+                toast.error(`O crédito usado não pode passar do valor do pedido (${formatCurrency(beforeCredit)}). A sobra continua guardada para o próximo pedido.`);
+                return;
+            }
+        }
+
         setIsSubmitting(true);
         try {
             const row = {
+                credit_used: creditUsed,
                 supplier_id: data.supplierId,
                 purchase_date: data.purchaseDate,
                 expected_date: data.expectedDate || null,
@@ -206,10 +258,10 @@ export default function PurchaseOrders() {
         }
     };
 
-    const handleDelete = async (id: string, purchaseNumber: number, stockAdded: boolean, accountAdded: boolean) => {
-        const warning = stockAdded || accountAdded
+    const handleDelete = async (id: string, purchaseNumber: number, stockAdded: boolean, accountAdded: boolean, returnsCount = 0) => {
+        const warning = (stockAdded || accountAdded
             ? ' O estoque adicionado e/ou o lançamento no caixa gerados por este pedido serão desfeitos automaticamente.'
-            : '';
+            : '') + (returnsCount > 0 ? ` As ${returnsCount} devolução(ões) deste pedido também serão excluídas e desfeitas.` : '');
         if (!tenantId || !confirm(`Tem certeza que deseja excluir o pedido de compra #${purchaseNumber}?${warning}`)) return;
 
         try {
@@ -358,6 +410,10 @@ export default function PurchaseOrders() {
     // Reverses each of the 3 workflow steps, mirroring what the delete-cascade trigger
     // already does when a purchase order is removed, but without deleting the order itself.
     const undoStockFor = async (purchase: any) => {
+        if (purchase.returns_count > 0) {
+            toast.error('Este pedido tem devoluções registradas. Exclua as devoluções (em "Ver Detalhes") antes de desfazer o estoque.');
+            return;
+        }
         if (!confirm(`Confirma desfazer a entrada de estoque do pedido #${purchase.purchase_number}? As quantidades serão subtraídas do estoque novamente.`)) return;
 
         setIsActionLoading(true);
@@ -454,7 +510,22 @@ export default function PurchaseOrders() {
     const itemsSubtotal = items.reduce((sum, i) => sum + i.quantity * i.unit_price, 0);
     const discountValue = Number(watch('discountValue')) || 0;
     const freight = Number(watch('freight')) || 0;
-    const orderTotal = Math.max(0, itemsSubtotal - discountValue + freight);
+    const creditUsedValue = Number(watch('creditUsed')) || 0;
+    const editingPurchase = purchases.find(p => p.id === editingId);
+    const editingAbatimentos = editingPurchase?.abatimentos || 0;
+    const editingHasReturns = (editingPurchase?.returns_count || 0) > 0;
+    const orderTotal = purchaseTotal(itemsSubtotal, discountValue, freight, creditUsedValue, editingAbatimentos);
+
+    // Crédito disponível pra este pedido: saldo do fornecedor + o que este mesmo
+    // pedido já está usando (senão, ao reabrir, o próprio uso contaria contra ele).
+    function creditAvailableFor(supplierId: string | undefined) {
+        if (!supplierId) return 0;
+        const balance = supplierCredits[supplierId] || 0;
+        const ownUse = editingPurchase && editingPurchase.supplier_id === supplierId ? Number(editingPurchase.credit_used) || 0 : 0;
+        return Math.max(0, balance + ownUse);
+    }
+    const selectedSupplierId = watch('supplierId');
+    const creditAvailable = creditAvailableFor(selectedSupplierId);
 
     const filteredPurchases = purchases.filter(p =>
         String(p.purchase_number).includes(searchTerm) ||
@@ -483,8 +554,9 @@ export default function PurchaseOrders() {
                     : { label: 'Desfazer Conta', icon: <Undo2 className="w-4 h-4" />, onClick: () => undoAccountFor(p) },
                 { label: 'Finalizar Pedido', icon: <CheckCircle2 className="w-4 h-4" />, onClick: () => finalizeFor(p) },
             ]),
+        ...(p.stock_added ? [{ label: 'Devolução / Troca', icon: <RotateCcw className="w-4 h-4" />, onClick: () => setReturnFor(p) }] : []),
         { label: 'Atualizar', icon: <Edit2 className="w-4 h-4" />, onClick: () => handleEdit(p) },
-        { label: 'Excluir', icon: <Trash2 className="w-4 h-4" />, onClick: () => handleDelete(p.id, p.purchase_number, p.stock_added, p.account_added), variant: 'danger' as const },
+        { label: 'Excluir', icon: <Trash2 className="w-4 h-4" />, onClick: () => handleDelete(p.id, p.purchase_number, p.stock_added, p.account_added, p.returns_count), variant: 'danger' as const },
     ];
 
     return (
@@ -553,7 +625,10 @@ export default function PurchaseOrders() {
                         )}
                     </Card>
 
-                    <PurchaseItemsSection purchaseOrderId={editingId || undefined} items={items} onChange={setItems} disabled={financeLocked} />
+                    <PurchaseItemsSection purchaseOrderId={editingId || undefined} items={items} onChange={setItems} disabled={financeLocked || editingHasReturns} />
+                    {editingHasReturns && (
+                        <p className="text-xs text-orange-700 -mt-2">Os itens ficam travados porque este pedido tem devoluções registradas — o histórico da compra original é mantido. Veja as devoluções em "Ver Detalhes".</p>
+                    )}
 
                     <Card>
                         <h3 className="font-semibold text-base sm:text-lg mb-4">Totais da Compra</h3>
@@ -561,10 +636,30 @@ export default function PurchaseOrders() {
                             <Input label="Desconto (R$)" type="number" step="0.01" {...register('discountValue')} error={errors.discountValue?.message} disabled={financeLocked} />
                             <Input label="Frete (R$)" type="number" step="0.01" {...register('freight')} error={errors.freight?.message} disabled={financeLocked} />
                         </div>
+                        {(creditAvailable > 0 || creditUsedValue > 0) && (
+                            <div className="mt-4 p-3 rounded-xl bg-green-50 border border-green-200">
+                                <p className="text-sm text-green-800 mb-2">
+                                    Este fornecedor tem <strong>{formatCurrency(creditAvailable)}</strong> de crédito (de devoluções).
+                                </p>
+                                <Input label="Usar crédito neste pedido (R$)" type="number" step="0.01" min={0} {...register('creditUsed')} error={errors.creditUsed?.message} disabled={financeLocked} />
+                            </div>
+                        )}
                         <div className="flex justify-between pt-4 mt-4 border-t border-gray-100 text-sm text-gray-600">
                             <span>Total dos produtos</span>
                             <span>{formatCurrency(itemsSubtotal)}</span>
                         </div>
+                        {creditUsedValue > 0 && (
+                            <div className="flex justify-between pt-1 text-sm text-gray-600">
+                                <span>Crédito do fornecedor</span>
+                                <span>- {formatCurrency(creditUsedValue)}</span>
+                            </div>
+                        )}
+                        {editingAbatimentos > 0 && (
+                            <div className="flex justify-between pt-1 text-sm text-gray-600">
+                                <span>Abatido por devolução</span>
+                                <span>- {formatCurrency(editingAbatimentos)}</span>
+                            </div>
+                        )}
                         <div className="flex justify-between pt-1 font-bold text-lg text-dark">
                             <span>Total do Pedido</span>
                             <span className="text-primary-cyan">{formatCurrency(orderTotal)}</span>
@@ -686,6 +781,11 @@ export default function PurchaseOrders() {
                                                 </span>
                                                 {p.stock_added && <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-700">Estoque OK</span>}
                                                 {p.account_added && <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-700">Caixa OK</span>}
+                                                {p.returns_count > 0 && (
+                                                    <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${p.returns_pending > 0 ? 'bg-yellow-100 text-yellow-800' : 'bg-orange-100 text-orange-700'}`}>
+                                                        {p.returns_pending > 0 ? 'Devolução pendente' : 'Com devolução'}
+                                                    </span>
+                                                )}
                                             </div>
                                         </td>
                                         <td className="px-6 py-4 text-right font-medium text-dark">{formatCurrency(p.total)}</td>
@@ -726,6 +826,11 @@ export default function PurchaseOrders() {
                                     </span>
                                     {p.stock_added && <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-700">Estoque OK</span>}
                                     {p.account_added && <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-700">Caixa OK</span>}
+                                                {p.returns_count > 0 && (
+                                                    <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${p.returns_pending > 0 ? 'bg-yellow-100 text-yellow-800' : 'bg-orange-100 text-orange-700'}`}>
+                                                        {p.returns_pending > 0 ? 'Devolução pendente' : 'Com devolução'}
+                                                    </span>
+                                                )}
                                 </div>
                                 <div className="text-right font-bold text-dark">{formatCurrency(p.total)}</div>
                             </div>
@@ -735,8 +840,22 @@ export default function PurchaseOrders() {
             </Card>
 
             {viewingId && (
-                <PurchaseOrderDetailsModal purchaseId={viewingId} onClose={() => setViewingId(null)} onEdit={editFromDetailsModal} />
+                <PurchaseOrderDetailsModal
+                    purchaseId={viewingId}
+                    onClose={() => setViewingId(null)}
+                    onEdit={editFromDetailsModal}
+                    onNewReturn={() => setReturnFor(purchases.find(p => p.id === viewingId) || null)}
+                    onChanged={fetchPurchases}
+                    refreshKey={detailsRefreshKey}
+                />
             )}
+
+            <PurchaseReturnDrawer
+                open={!!returnFor}
+                purchase={returnFor}
+                onClose={() => setReturnFor(null)}
+                onSaved={() => { fetchPurchases(); setDetailsRefreshKey(k => k + 1); }}
+            />
         </div>
     );
 }
