@@ -49,6 +49,9 @@ export default function ClientSignature() {
     const [notes, setNotes] = useState<NoteEntry[]>([]);
     // Named documentNumber, not "document" — that would shadow window.document.
     const [documentNumber, setDocumentNumber] = useState('');
+    // Documento já conferido: o banco só devolve a OS com ele (auditoria 17/12/2026).
+    // Ref (e não state) para os fetch* e o realtime sempre usarem o valor atual.
+    const docVerificado = useRef('');
     const [isVerified, setIsVerified] = useState(false);
     const [isVerifying, setIsVerifying] = useState(false);
     // While AuthContext resolves the session and, if there is one, we ask the
@@ -85,7 +88,7 @@ export default function ClientSignature() {
 
     const fetchOrder = useCallback(async () => {
         if (!token) return null;
-        const { data, error } = await supabase.rpc('get_public_order', { p_token: token });
+        const { data, error } = await supabase.rpc('get_public_order', { p_token: token, p_document: docVerificado.current || null });
 
         if (error || !data || data.length === 0) {
             setNotFound(true);
@@ -99,13 +102,13 @@ export default function ClientSignature() {
 
     const fetchHistory = useCallback(async () => {
         if (!token) return;
-        const { data } = await supabase.rpc('get_public_order_history', { p_token: token });
+        const { data } = await supabase.rpc('get_public_order_history', { p_token: token, p_document: docVerificado.current || null });
         setHistory(data || []);
     }, [token]);
 
     const fetchNotes = useCallback(async () => {
         if (!token) return;
-        const { data } = await supabase.rpc('get_public_order_notes', { p_token: token });
+        const { data } = await supabase.rpc('get_public_order_notes', { p_token: token, p_document: docVerificado.current || null });
         setNotes(data || []);
     }, [token]);
 
@@ -201,14 +204,17 @@ export default function ClientSignature() {
             const { data, error } = await supabase.rpc('verify_order_cpf', { p_token: token, p_document: documentNumber });
             if (error) throw error;
             if (data) {
+                docVerificado.current = documentNumber;
                 setIsVerified(true);
                 const order = await fetchOrder();
                 if (order) { await fetchHistory(); await fetchNotes(); }
             } else {
                 setError('CPF/CNPJ incorreto. Por favor, verifique e tente novamente.');
             }
-        } catch (err) {
-            setError('Não foi possível verificar o CPF/CNPJ. Tente novamente.');
+        } catch (err: any) {
+            setError(String(err?.message || '').includes('Muitas tentativas')
+                ? err.message
+                : 'Não foi possível verificar o CPF/CNPJ. Tente novamente.');
         } finally {
             setIsVerifying(false);
         }
@@ -238,7 +244,7 @@ export default function ClientSignature() {
 
             const { data: success, error: signError } = await supabase.rpc('sign_public_order', {
                 p_token: token,
-                p_document: documentNumber,
+                p_document: docVerificado.current || documentNumber,
                 p_signature_url: urlData.publicUrl,
             });
 
@@ -347,7 +353,7 @@ export default function ClientSignature() {
         if (!token) return;
         try {
             setIsApproving(true);
-            const { data: success, error } = await supabase.rpc('approve_public_budget', { p_token: token });
+            const { data: success, error } = await supabase.rpc('approve_public_budget', { p_token: token, p_document: docVerificado.current || null });
             if (error) throw error;
             if (!success) {
                 setError('Não foi possível aprovar o orçamento. Recarregue a página e tente novamente.');
