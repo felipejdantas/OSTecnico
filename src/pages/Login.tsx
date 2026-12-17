@@ -9,34 +9,21 @@ export default function Login() {
     const [password, setPassword] = useState('');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
-    const [isSignUp, setIsSignUp] = useState(false);
-    const [successMessage, setSuccessMessage] = useState('');
 
     const handleAuth = async (e: React.FormEvent) => {
         e.preventDefault();
         setLoading(true);
         setError('');
-        setSuccessMessage('');
 
+        // Sem cadastro aberto (auditoria 17/12/2026): técnicos são criados pelo dono em Configurações
+        // e assistências novas pelo painel master, ambos por Edge Function.
         try {
-            if (isSignUp) {
-                const { error } = await supabase.auth.signUp({
-                    email,
-                    password,
-                });
-                if (error) throw error;
-                setSuccessMessage('Conta criada com sucesso! Faça login para continuar.');
-                setIsSignUp(false);
-                setEmail('');
-                setPassword('');
-            } else {
-                const { error } = await supabase.auth.signInWithPassword({
-                    email,
-                    password,
-                });
-                if (error) throw error;
-                navigate('/');
-            }
+            const { error } = await supabase.auth.signInWithPassword({
+                email,
+                password,
+            });
+            if (error) throw error;
+            navigate('/');
         } catch (error: any) {
             console.error('Auth error:', error);
             setError(error.message || 'Erro ao realizar autenticação.');
@@ -59,12 +46,10 @@ export default function Login() {
                     </div>
                     <h1 className="text-3xl font-bold text-gray-900 mb-2">OSTecnico</h1>
                     <h2 className="text-2xl font-bold text-gray-800 mb-2">
-                        {isSignUp ? 'Criar conta' : 'Bem-vindo de volta'}
+                        Bem-vindo de volta
                     </h2>
                     <p className="text-gray-600">
-                        {isSignUp
-                            ? 'Crie sua conta para começar a registrar equipamentos.'
-                            : 'Acesse sua conta para registrar equipamentos.'}
+                        Acesse sua conta para registrar equipamentos.
                     </p>
                 </div>
 
@@ -73,11 +58,6 @@ export default function Login() {
                     {error && (
                         <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-2xl text-sm" role="alert">
                             <span className="block sm:inline">{error}</span>
-                        </div>
-                    )}
-                    {successMessage && (
-                        <div className="bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded-2xl text-sm" role="alert">
-                            <span className="block sm:inline">{successMessage}</span>
                         </div>
                     )}
 
@@ -115,17 +95,15 @@ export default function Login() {
                             />
                         </div>
 
-                        {/* Forgot Password Link - Only show on login */}
-                        {!isSignUp && (
-                            <div className="text-right">
-                                <button
-                                    type="button"
-                                    className="text-sm text-blue-600 hover:text-blue-700 font-medium transition-colors"
-                                >
-                                    Esqueceu a senha?
-                                </button>
-                            </div>
-                        )}
+                        {/* Forgot Password Link */}
+                        <div className="text-right">
+                            <button
+                                type="button"
+                                className="text-sm text-blue-600 hover:text-blue-700 font-medium transition-colors"
+                            >
+                                Esqueceu a senha?
+                            </button>
+                        </div>
 
                         {/* Submit Button */}
                         <button
@@ -133,61 +111,14 @@ export default function Login() {
                             disabled={loading}
                             className="w-full bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-700 hover:to-blue-600 text-white font-semibold py-4 rounded-full focus:outline-none focus:ring-4 focus:ring-blue-300 transition-all transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed shadow-lg"
                         >
-                            {loading ? 'Processando...' : (isSignUp ? 'Criar Conta' : 'Entrar')}
+                            {loading ? 'Processando...' : 'Entrar'}
                         </button>
 
-                        {/* Register Button - Only show on login */}
-                        {!isSignUp && (
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setIsSignUp(true);
-                                    setError('');
-                                    setSuccessMessage('');
-                                }}
-                                className="w-full bg-white border-2 border-blue-600 text-blue-600 hover:bg-blue-50 font-semibold py-4 rounded-full focus:outline-none focus:ring-4 focus:ring-blue-200 transition-all transform hover:scale-[1.02] active:scale-[0.98]"
-                            >
-                                Registrar-se
-                            </button>
-                        )}
                     </form>
 
-                    {/* Toggle Sign Up/Login */}
-                    <div className="text-center pt-2">
-                        <p className="text-gray-600 text-sm">
-                            {isSignUp ? (
-                                <>
-                                    Já tem uma conta?{' '}
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setIsSignUp(false);
-                                            setError('');
-                                            setSuccessMessage('');
-                                        }}
-                                        className="text-blue-600 hover:text-blue-700 font-semibold transition-colors"
-                                    >
-                                        Faça login
-                                    </button>
-                                </>
-                            ) : (
-                                <>
-                                    Novo técnico?{' '}
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setIsSignUp(true);
-                                            setError('');
-                                            setSuccessMessage('');
-                                        }}
-                                        className="text-blue-600 hover:text-blue-700 font-semibold transition-colors"
-                                    >
-                                        Crie sua conta.
-                                    </button>
-                                </>
-                            )}
-                        </p>
-                    </div>
+                    <p className="text-center text-gray-600 text-sm pt-2">
+                        Novo técnico? Peça o acesso ao responsável da assistência.
+                    </p>
                 </div>
             </div>
         </div>
