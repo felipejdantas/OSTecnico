@@ -17,6 +17,7 @@ import ServiceOrderServicesSection, { type OrderServiceLine } from '../component
 import OrderBudgetSummary from '../components/OrderBudgetSummary';
 import { supabase } from '../lib/supabase';
 import { buscarTodos } from '../lib/buscarTodos';
+import { dataUrlToBlob } from '../lib/dataUrl';
 import { useAuth } from '../contexts/AuthContext';
 import { STATUS_STEPS, STATUS_CONFIG } from '../lib/orderStatus';
 import type { DiscountType } from '../lib/orderFinance';
@@ -181,8 +182,7 @@ export default function NewOS() {
             let signatureUrl = null;
             const signatureData = sigPadRef.current?.toDataURL();
             if (signatureData) {
-                const res = await fetch(signatureData);
-                const blob = await res.blob();
+                const blob = dataUrlToBlob(signatureData);
                 const file = new File([blob], 'signature.png', { type: 'image/png' });
                 signatureUrl = await uploadFile(file);
             }

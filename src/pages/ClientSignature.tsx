@@ -10,6 +10,7 @@ import { StatusTimeline } from '../components/StatusTimeline';
 import { PublicBudget } from '../components/PublicBudget';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
+import { dataUrlToBlob } from '../lib/dataUrl';
 import { getStatusConfig } from '../lib/orderStatus';
 import { warrantyReturnClientText } from '../lib/warrantyReturn';
 
@@ -231,8 +232,7 @@ export default function ClientSignature() {
             setError('');
 
             const signatureData = sigPadRef.current.toDataURL();
-            const res = await fetch(signatureData);
-            const blob = await res.blob();
+            const blob = dataUrlToBlob(signatureData);
             const file = new File([blob], 'client-signature.png', { type: 'image/png' });
 
             const filePath = `client-${crypto.randomUUID()}.png`;
