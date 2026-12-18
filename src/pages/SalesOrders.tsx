@@ -14,6 +14,7 @@ import { PaymentModal } from '../components/PaymentModal';
 import { EmitNfeDrawer } from '../components/EmitNfeDrawer';
 import SaleItemsSection, { type SaleItem } from '../components/SaleItemsSection';
 import { supabase } from '../lib/supabase';
+import { buscarTodos } from '../lib/buscarTodos';
 import { useAuth } from '../contexts/AuthContext';
 import { calculateOrderTotal, formatCurrency, PAYMENT_STATUS_CONFIG, type PaymentStatus } from '../lib/orderFinance';
 import { generateSalesPDF } from '../lib/pdfGenerator';
@@ -97,8 +98,8 @@ export default function SalesOrders() {
     const fetchAll = async () => {
         if (!tenantId) return;
 
-        const [{ data: customersData }, { data: techniciansData }] = await Promise.all([
-            supabase.from('customers').select('id, name').eq('user_id', tenantId).order('name'),
+        const [customersData, { data: techniciansData }] = await Promise.all([
+            buscarTodos((de, ate) => supabase.from('customers').select('id, name').eq('user_id', tenantId).order('name').order('id').range(de, ate)).catch((erro) => { console.error('Erro ao carregar clientes:', erro); return null; }),
             supabase.from('technicians').select('id, name').eq('user_id', tenantId).order('name'),
         ]);
         if (customersData) setCustomers(customersData);

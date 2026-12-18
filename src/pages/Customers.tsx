@@ -14,6 +14,7 @@ import { CustomerHistoryModal } from '../components/CustomerHistoryModal';
 import { CustomerDetailModal } from '../components/CustomerDetailModal';
 import { matchesSearchFields, matchesDigits } from '../lib/search';
 import { supabase } from '../lib/supabase';
+import { buscarTodos } from '../lib/buscarTodos';
 import { useAuth } from '../contexts/AuthContext';
 
 const customerSchema = z.object({
@@ -121,14 +122,18 @@ export default function Customers() {
     const fetchCustomers = async () => {
         if (!tenantId) return;
 
-        const { data, error } = await supabase
-            .from('customers')
-            .select('*')
-            .eq('user_id', tenantId)
-            .order('created_at', { ascending: false });
-
-        if (error) console.error('Error fetching customers:', error);
-        else setCustomers(data || []);
+        try {
+            const data = await buscarTodos((de, ate) => supabase
+                .from('customers')
+                .select('*')
+                .eq('user_id', tenantId)
+                .order('created_at', { ascending: false })
+                .order('id')
+                .range(de, ate));
+            setCustomers(data);
+        } catch (error) {
+            console.error('Error fetching customers:', error);
+        }
     };
 
     const [isSearchingCnpj, setIsSearchingCnpj] = useState(false);

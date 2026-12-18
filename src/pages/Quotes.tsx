@@ -16,6 +16,7 @@ import { DropdownMenu } from '../components/ui/DropdownMenu';
 import QuoteItemsSection, { type QuoteItem } from '../components/QuoteItemsSection';
 import QuoteServicesSection, { type QuoteServiceLine } from '../components/QuoteServicesSection';
 import { supabase } from '../lib/supabase';
+import { buscarTodos } from '../lib/buscarTodos';
 import { useAuth } from '../contexts/AuthContext';
 import { calculateOrderTotal, formatCurrency } from '../lib/orderFinance';
 import { generateQuotePDF } from '../lib/pdfGenerator';
@@ -104,7 +105,7 @@ export default function Quotes() {
 
     const fetchAll = async () => {
         if (!tenantId) return;
-        const { data: customersData } = await supabase.from('customers').select('id, name, phone').eq('user_id', tenantId).order('name');
+        const customersData = await buscarTodos((de, ate) => supabase.from('customers').select('id, name, phone').eq('user_id', tenantId).order('name').order('id').range(de, ate)).catch((erro) => { console.error('Erro ao carregar clientes:', erro); return null; });
         if (customersData) setCustomers(customersData);
         await fetchQuotes();
     };

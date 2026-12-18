@@ -11,6 +11,7 @@ import { Input } from '../components/ui/Input';
 import { PaymentModal } from '../components/PaymentModal';
 import { generateCashFlowPDF } from '../lib/pdfGenerator';
 import { supabase } from '../lib/supabase';
+import { buscarTodos, buscarPorIds } from '../lib/buscarTodos';
 import { useAuth } from '../contexts/AuthContext';
 import { calculateOrderTotal, formatCurrency, PAYMENT_STATUS_CONFIG, type PaymentStatus } from '../lib/orderFinance';
 
@@ -39,25 +40,35 @@ type PeriodStats = { entradas: number; saidas: number; saldo: number };
 // so a manually chosen billing date is honored everywhere without juggling DB-side
 // coalesce logic across three different range queries.
 async function fetchAllLedgerRows(userId: string): Promise<LedgerRow[]> {
-    const [osRes, salesRes, cashRes, paymentsRes] = await Promise.all([
-        supabase
+    // buscarTodos pagina além do limite de 1000 linhas do Supabase e lança o
+    // erro se qualquer busca falhar, em vez de mostrar um saldo incompleto.
+    const [osData, salesData, cashData, paymentsData] = await Promise.all([
+        buscarTodos((de, ate) => supabase
             .from('service_orders')
             .select('id, os_number, completed_date, billing_date, discount_type, discount_value, freight, urgency_fee, payment_status, paid_at, created_at, customers (name)')
             .eq('user_id', userId)
             .neq('status', 'cancelado')
-            .or('completed_date.not.is.null,billing_date.not.is.null'),
-        supabase
+            .or('completed_date.not.is.null,billing_date.not.is.null')
+            .order('id')
+            .range(de, ate)),
+        buscarTodos((de, ate) => supabase
             .from('sales_orders')
             .select('id, sale_number, sale_date, billing_date, discount_type, discount_value, freight, other_costs, payment_status, paid_at, created_at, guest_name, customers (name)')
-            .eq('user_id', userId),
-        supabase
+            .eq('user_id', userId)
+            .order('id')
+            .range(de, ate)),
+        buscarTodos((de, ate) => supabase
             .from('cash_entries')
             .select('id, entry_date, type, category, amount, description, related_party, source, created_at')
-            .eq('user_id', userId),
-        supabase
+            .eq('user_id', userId)
+            .order('id')
+            .range(de, ate)),
+        buscarTodos((de, ate) => supabase
             .from('order_payments')
             .select('order_type, order_id')
-            .eq('user_id', userId),
+            .eq('user_id', userId)
+            .order('id')
+            .range(de, ate)),
     ]);
 
     // Which OS/Venda already have at least one payment leg registered (see
@@ -66,21 +77,18 @@ async function fetchAllLedgerRows(userId: string): Promise<LedgerRow[]> {
     // 3rd redundant line alongside the 2 payment legs it already produced —
     // pure visual clutter for one transaction. Each leg's own cash_entries
     // row (source: 'pagamento') already carries the OS/Venda label and date.
-    const legOrderIds = new Set((paymentsRes.data || []).map((p: any) => `${p.order_type}:${p.order_id}`));
+    const legOrderIds = new Set(paymentsData.map((p: any) => `${p.order_type}:${p.order_id}`));
 
-    const osList = (osRes.data || []).filter((o: any) => !legOrderIds.has(`os:${o.id}`));
-    const salesList = (salesRes.data || []).filter((s: any) => !legOrderIds.has(`venda:${s.id}`));
+    const osList = osData.filter((o: any) => !legOrderIds.has(`os:${o.id}`));
+    const salesList = salesData.filter((s: any) => !legOrderIds.has(`venda:${s.id}`));
     const osIds = osList.map((o: any) => o.id);
     const saleIds = salesList.map((s: any) => s.id);
 
-    const [itemsRes, servicesRes, saleItemsRes] = await Promise.all([
-        osIds.length > 0 ? supabase.from('service_order_items').select('service_order_id, quantity, unit_price').in('service_order_id', osIds) : Promise.resolve({ data: [] as any[] }),
-        osIds.length > 0 ? supabase.from('service_order_services').select('service_order_id, quantity, price').in('service_order_id', osIds) : Promise.resolve({ data: [] as any[] }),
-        saleIds.length > 0 ? supabase.from('sale_items').select('sale_id, quantity, unit_price').in('sale_id', saleIds) : Promise.resolve({ data: [] as any[] }),
+    const [items, services, saleItems] = await Promise.all([
+        buscarPorIds(osIds, (lote, de, ate) => supabase.from('service_order_items').select('service_order_id, quantity, unit_price').in('service_order_id', lote).order('id').range(de, ate)),
+        buscarPorIds(osIds, (lote, de, ate) => supabase.from('service_order_services').select('service_order_id, quantity, price').in('service_order_id', lote).order('id').range(de, ate)),
+        buscarPorIds(saleIds, (lote, de, ate) => supabase.from('sale_items').select('sale_id, quantity, unit_price').in('sale_id', lote).order('id').range(de, ate)),
     ]);
-    const items = itemsRes.data || [];
-    const services = servicesRes.data || [];
-    const saleItems = saleItemsRes.data || [];
 
     const osRows: LedgerRow[] = osList.map((o: any) => {
         const itemsTotal = items.filter((i: any) => i.service_order_id === o.id).reduce((s: number, i: any) => s + i.quantity * i.unit_price, 0);
@@ -127,7 +135,7 @@ async function fetchAllLedgerRows(userId: string): Promise<LedgerRow[]> {
         };
     });
 
-    const cashRows: LedgerRow[] = (cashRes.data || []).map((e: any) => ({
+    const cashRows: LedgerRow[] = cashData.map((e: any) => ({
         id: e.id,
         origin: 'cash',
         label: e.description,
@@ -208,6 +216,8 @@ export default function CashFlow() {
             setAllRows(allData);
         } catch (error) {
             console.error('Error fetching cash flow data:', error);
+            setAllRows([]);
+            toast.error('Não foi possível carregar o fluxo de caixa. Os valores não foram exibidos para não mostrar um saldo incompleto. Tente recarregar a página.');
         } finally {
             setLoading(false);
         }

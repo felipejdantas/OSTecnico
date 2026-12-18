@@ -10,6 +10,7 @@ import { DaysInShopBadge } from '../components/DaysInShopBadge';
 import { PaymentModal } from '../components/PaymentModal';
 
 import { supabase } from '../lib/supabase';
+import { buscarTodos, buscarPorIds } from '../lib/buscarTodos';
 import { generateOSPDF } from '../lib/pdfGenerator';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
@@ -363,7 +364,7 @@ export default function Dashboard() {
         if (!tenantId) return;
 
         try {
-            const { data, error } = await supabase
+            const data = await buscarTodos((de, ate) => supabase
                 .from('service_orders')
                 .select(`
           id,
@@ -404,9 +405,10 @@ export default function Dashboard() {
                 // (every pre-existing OS got the same timestamp then); going
                 // forward two different OS essentially never change status at
                 // the exact same instant, so this rarely if ever fires again.
-                .order('created_at', { ascending: false });
+                .order('created_at', { ascending: false })
+                .order('id')
+                .range(de, ate));
 
-            if (error) throw error;
             const fetchedOrders = (data as any) || [];
 
             const orderIds = fetchedOrders.map((o: any) => o.id);
@@ -414,11 +416,19 @@ export default function Dashboard() {
             const servicesByOrder: Record<string, { quantity: number; price: number }[]> = {};
             let legOrderIds = new Set<string>();
             if (orderIds.length > 0) {
-                const [{ data: itemsData }, { data: servicesData }, { data: paymentsData }] = await Promise.all([
-                    supabase.from('service_order_items').select('service_order_id, product_name, quantity, unit_price, created_at').in('service_order_id', orderIds),
-                    supabase.from('service_order_services').select('service_order_id, service_name, quantity, price, created_at').in('service_order_id', orderIds),
-                    supabase.from('order_payments').select('order_id').eq('order_type', 'os').in('order_id', orderIds),
+                // Em lotes e paginado: com muitas OS, a lista de ids não cabe numa
+                // URL só e os itens passam do limite de 1000 linhas do Supabase.
+                // Uma falha aqui não pode derrubar a lista de OS: itens e serviços
+                // avisam que os totais podem estar incompletos; pagamentos só
+                // alimentam o aviso "Faturado sem registro" e falham em silêncio.
+                let totaisIncompletos = false;
+                const tolerante = (erro: unknown) => { console.error('Erro ao carregar itens das OS:', erro); totaisIncompletos = true; return []; };
+                const [itemsData, servicesData, paymentsData] = await Promise.all([
+                    buscarPorIds(orderIds, (lote, de, ate) => supabase.from('service_order_items').select('service_order_id, product_name, quantity, unit_price, created_at').in('service_order_id', lote).order('id').range(de, ate)).catch(tolerante),
+                    buscarPorIds(orderIds, (lote, de, ate) => supabase.from('service_order_services').select('service_order_id, service_name, quantity, price, created_at').in('service_order_id', lote).order('id').range(de, ate)).catch(tolerante),
+                    buscarPorIds(orderIds, (lote, de, ate) => supabase.from('order_payments').select('order_id').eq('order_type', 'os').in('order_id', lote).order('id').range(de, ate)).catch((erro) => { console.error('Erro ao carregar pagamentos das OS:', erro); return []; }),
                 ]);
+                if (totaisIncompletos) toast.error('Não foi possível carregar os itens de algumas OS: os totais podem estar incompletos. Recarregue a página.');
                 for (const item of itemsData || []) {
                     (itemsByOrder[item.service_order_id] ||= []).push(item);
                 }
@@ -473,6 +483,7 @@ export default function Dashboard() {
             await checkBudgetDeadlines(enrichedOrders);
         } catch (error) {
             console.error('Error fetching orders:', error);
+            toast.error('Não foi possível carregar as ordens de serviço. Recarregue a página.');
         } finally {
             setLoading(false);
         }

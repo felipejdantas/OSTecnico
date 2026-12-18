@@ -24,6 +24,7 @@ import ServiceOrderItemsSection, { type OrderItem } from '../components/ServiceO
 import ServiceOrderServicesSection, { type OrderServiceLine } from '../components/ServiceOrderServicesSection';
 import OrderBudgetSummary from '../components/OrderBudgetSummary';
 import { supabase } from '../lib/supabase';
+import { buscarTodos } from '../lib/buscarTodos';
 import { useAuth } from '../contexts/AuthContext';
 import { STATUS_STEPS, STATUS_CONFIG, getStatusConfig, canEmitNfse } from '../lib/orderStatus';
 import type { DiscountType } from '../lib/orderFinance';
@@ -139,7 +140,7 @@ export default function EditOS() {
 
         try {
             // Fetch Customers and Technicians
-            const { data: customersData } = await supabase.from('customers').select('*').eq('user_id', tenantId).order('name');
+            const customersData = await buscarTodos((de, ate) => supabase.from('customers').select('*').eq('user_id', tenantId).order('name').order('id').range(de, ate)).catch((erro) => { console.error('Erro ao carregar clientes:', erro); return null; });
             const { data: techniciansData } = await supabase.from('technicians').select('*').eq('user_id', tenantId).order('name');
 
             if (customersData) setCustomers(customersData);
