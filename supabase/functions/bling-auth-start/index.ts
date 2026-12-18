@@ -11,9 +11,14 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 }
 
-// Só o próprio app pode receber a volta do Bling (antes aceitava qualquer site).
-const origemPermitida = (o: string) =>
-  /^https:\/\/os-tecnico(-[a-z0-9-]+)?\.vercel\.app$/.test(o) || /^http:\/\/localhost:\d+$/.test(o)
+// Só o próprio app pode receber a volta do Bling. Lista exata: nada de curinga em *.vercel.app
+// (qualquer pessoa cria um projeto "os-tecnico-x" lá) nem localhost em produção.
+// Para testar em outro endereço, ponha BLING_ORIGENS_PERMITIDAS (separado por vírgula) nos secrets.
+const ORIGENS = new Set(
+  (Deno.env.get('BLING_ORIGENS_PERMITIDAS') ?? 'https://os-tecnico.vercel.app')
+    .split(',').map((s) => s.trim()).filter(Boolean),
+)
+const origemPermitida = (o: string) => ORIGENS.has(o)
 
 const b64url = (bytes: Uint8Array) =>
   btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')

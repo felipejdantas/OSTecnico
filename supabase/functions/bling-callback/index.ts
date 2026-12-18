@@ -28,9 +28,14 @@ async function readState(state: string, secret: string): Promise<{ t: string; o:
   return data
 }
 
-// Só o próprio app pode receber a volta do Bling (antes aceitava qualquer site).
-const origemPermitida = (o: string) =>
-  /^https:\/\/os-tecnico(-[a-z0-9-]+)?\.vercel\.app$/.test(o) || /^http:\/\/localhost:\d+$/.test(o)
+// Só o próprio app pode receber a volta do Bling. Lista exata: nada de curinga em *.vercel.app
+// (qualquer pessoa cria um projeto "os-tecnico-x" lá) nem localhost em produção.
+// Para testar em outro endereço, ponha BLING_ORIGENS_PERMITIDAS (separado por vírgula) nos secrets.
+const ORIGENS = new Set(
+  (Deno.env.get('BLING_ORIGENS_PERMITIDAS') ?? 'https://os-tecnico.vercel.app')
+    .split(',').map((s) => s.trim()).filter(Boolean),
+)
+const origemPermitida = (o: string) => ORIGENS.has(o)
 
 const back = (origin: string, status: 'confirmar' | 'erro', msg?: string, pendente?: string) => {
   const u = new URL('/configuracoes', origin)
@@ -77,6 +82,8 @@ serve(async (req) => {
 
     const now = Date.now()
     const admin = createClient(Deno.env.get('SUPABASE_URL')!, serviceRoleKey)
+    // Pendência não confirmada não fica guardada com token de verdade.
+    await admin.from('bling_oauth_pendentes').delete().lt('criado_em', new Date(now - 10 * 60 * 1000).toISOString())
     const { data: pendente, error } = await admin.from('bling_oauth_pendentes').insert({
       tenant_user_id: state.t,
       access_token: tokens.access_token,
