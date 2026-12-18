@@ -1,29 +1,33 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { lazy, Suspense } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { Toaster } from 'react-hot-toast';
 import { Layout } from './components/Layout';
-import Dashboard from './pages/Dashboard';
-import NewOS from './pages/NewOS';
-import EditOS from './pages/EditOS';
-import Customers from './pages/Customers';
-import Technicians from './pages/Technicians';
-import Suppliers from './pages/Suppliers';
-import Products from './pages/Products';
-import Stock from './pages/Stock';
-import Quotes from './pages/Quotes';
-import QuoteReports from './pages/QuoteReports';
-import SalesOrders from './pages/SalesOrders';
-import PurchaseOrders from './pages/PurchaseOrders';
-import ImportNFe from './pages/ImportNFe';
-import Services from './pages/Services';
-import CashFlow from './pages/CashFlow';
-import FixedCosts from './pages/FixedCosts';
-import Invoices from './pages/Invoices';
-import FixedRevenues from './pages/FixedRevenues';
-import CompanySettings from './pages/CompanySettings';
-import Assistencias from './pages/Assistencias';
-import ClientSignature from './pages/ClientSignature';
-import PublicQuote from './pages/PublicQuote';
-import Login from './pages/Login';
+// Cada tela vira um arquivo separado, baixado só quando é aberta: quem abre o
+// link do cliente no celular não baixa o sistema inteiro nem o gerador de PDF.
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const NewOS = lazy(() => import('./pages/NewOS'));
+const EditOS = lazy(() => import('./pages/EditOS'));
+const Customers = lazy(() => import('./pages/Customers'));
+const Technicians = lazy(() => import('./pages/Technicians'));
+const Suppliers = lazy(() => import('./pages/Suppliers'));
+const Products = lazy(() => import('./pages/Products'));
+const Stock = lazy(() => import('./pages/Stock'));
+const Quotes = lazy(() => import('./pages/Quotes'));
+const QuoteReports = lazy(() => import('./pages/QuoteReports'));
+const SalesOrders = lazy(() => import('./pages/SalesOrders'));
+const PurchaseOrders = lazy(() => import('./pages/PurchaseOrders'));
+const ImportNFe = lazy(() => import('./pages/ImportNFe'));
+const Services = lazy(() => import('./pages/Services'));
+const CashFlow = lazy(() => import('./pages/CashFlow'));
+const FixedCosts = lazy(() => import('./pages/FixedCosts'));
+const Invoices = lazy(() => import('./pages/Invoices'));
+const FixedRevenues = lazy(() => import('./pages/FixedRevenues'));
+const CompanySettings = lazy(() => import('./pages/CompanySettings'));
+const Assistencias = lazy(() => import('./pages/Assistencias'));
+const ClientSignature = lazy(() => import('./pages/ClientSignature'));
+const PublicQuote = lazy(() => import('./pages/PublicQuote'));
+const Login = lazy(() => import('./pages/Login'));
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -52,6 +56,12 @@ function RequireMaster({ children }: { children: React.ReactNode }) {
   }
 
   return <>{children}</>;
+}
+
+// Erro numa tela não derruba as outras: trocar de página zera a tela de erro.
+function ErroPorPagina({ children }: { children: React.ReactNode }) {
+  const { pathname } = useLocation();
+  return <ErrorBoundary key={pathname}>{children}</ErrorBoundary>;
 }
 
 function App() {
@@ -84,6 +94,8 @@ function App() {
             },
           }}
         />
+        <ErroPorPagina>
+        <Suspense fallback={<div className="min-h-screen flex items-center justify-center">Carregando...</div>}>
         <Routes>
           {/* Public routes */}
           <Route path="/login" element={<Login />} />
@@ -113,6 +125,8 @@ function App() {
           <Route path="/configuracoes" element={<ProtectedRoute><Layout><CompanySettings /></Layout></ProtectedRoute>} />
           <Route path="/admin/assistencias" element={<ProtectedRoute><RequireMaster><Layout><Assistencias /></Layout></RequireMaster></ProtectedRoute>} />
         </Routes>
+        </Suspense>
+        </ErroPorPagina>
       </BrowserRouter>
     </AuthProvider>
   );

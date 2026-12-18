@@ -11,7 +11,6 @@ import { PaymentModal } from '../components/PaymentModal';
 
 import { supabase } from '../lib/supabase';
 import { buscarTodos, buscarPorIds } from '../lib/buscarTodos';
-import { generateOSPDF } from '../lib/pdfGenerator';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { STATUS_STEPS, STATUS_CONFIG, getStatusConfig, changeOrderStatus, canEmitNfse, type OrderStatus } from '../lib/orderStatus';
@@ -648,6 +647,7 @@ export default function Dashboard() {
 
             if (error) throw error;
 
+            const { generateOSPDF } = await import('../lib/pdfGenerator');
             await generateOSPDF({
                 os_number: data.os_number,
                 created_at: data.created_at,

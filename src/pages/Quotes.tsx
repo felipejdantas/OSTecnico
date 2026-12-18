@@ -19,7 +19,6 @@ import { supabase } from '../lib/supabase';
 import { buscarTodos } from '../lib/buscarTodos';
 import { useAuth } from '../contexts/AuthContext';
 import { calculateOrderTotal, formatCurrency } from '../lib/orderFinance';
-import { generateQuotePDF } from '../lib/pdfGenerator';
 import { openWhatsApp, buildQuoteLink, buildQuoteMessage } from '../lib/shareLinks';
 import { matchesSearchFields } from '../lib/search';
 import QuoteStatusDrawer from '../components/QuoteStatusDrawer';
@@ -446,6 +445,7 @@ export default function Quotes() {
 
             if (error) throw error;
 
+            const { generateQuotePDF } = await import('../lib/pdfGenerator');
             await generateQuotePDF({
                 quote_number: data.quote_number,
                 quote_date: data.quote_date,

@@ -11,7 +11,6 @@ import { PublicBudget } from '../components/PublicBudget';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import { getStatusConfig } from '../lib/orderStatus';
-import { generateOSPDF } from '../lib/pdfGenerator';
 import { warrantyReturnClientText } from '../lib/warrantyReturn';
 
 // Only surfaces items with a problem, so the client's attention goes straight
@@ -270,6 +269,7 @@ export default function ClientSignature() {
         if (!os) return;
         setIsDownloadingPDF(true);
         try {
+            const { generateOSPDF } = await import('../lib/pdfGenerator');
             await generateOSPDF({
                 os_number: os.os_number,
                 created_at: os.created_at,

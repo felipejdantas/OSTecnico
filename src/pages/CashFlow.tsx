@@ -9,7 +9,6 @@ import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { PaymentModal } from '../components/PaymentModal';
-import { generateCashFlowPDF } from '../lib/pdfGenerator';
 import { supabase } from '../lib/supabase';
 import { buscarTodos, buscarPorIds } from '../lib/buscarTodos';
 import { useAuth } from '../contexts/AuthContext';
@@ -388,6 +387,7 @@ export default function CashFlow() {
             if (typeFilter !== 'todos') filterParts.push(typeFilter === 'entrada' ? 'Entradas' : 'Saídas');
             if (originFilter !== 'todos') filterParts.push(originFilter === 'os' ? 'OS' : originFilter === 'venda' ? 'Vendas' : 'Manuais/Compras');
 
+            const { generateCashFlowPDF } = await import('../lib/pdfGenerator');
             await generateCashFlowPDF({
                 periodLabel: monthLabel.charAt(0).toUpperCase() + monthLabel.slice(1),
                 filterNote: filterParts.length > 0 ? `Filtro: ${filterParts.join(' · ')}` : null,

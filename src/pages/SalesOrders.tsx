@@ -17,7 +17,6 @@ import { supabase } from '../lib/supabase';
 import { buscarTodos } from '../lib/buscarTodos';
 import { useAuth } from '../contexts/AuthContext';
 import { calculateOrderTotal, formatCurrency, PAYMENT_STATUS_CONFIG, type PaymentStatus } from '../lib/orderFinance';
-import { generateSalesPDF } from '../lib/pdfGenerator';
 import { openWhatsApp } from '../lib/shareLinks';
 import { matchesSearchFields } from '../lib/search';
 
@@ -328,6 +327,7 @@ export default function SalesOrders() {
 
             if (error) throw error;
 
+            const { generateSalesPDF } = await import('../lib/pdfGenerator');
             await generateSalesPDF({
                 sale_number: data.sale_number,
                 sale_date: data.sale_date,
