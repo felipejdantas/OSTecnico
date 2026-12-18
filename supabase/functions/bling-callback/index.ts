@@ -2,7 +2,10 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
 // Redirect URI cadastrado no app do Bling. Recebe ?code&state, valida o state assinado
-// pelo bling-auth-start, troca o code por tokens e grava em bling_connections.
+// pelo bling-auth-start, troca o code por tokens e guarda em bling_oauth_pendentes.
+// Não grava em bling_connections: o app, logado, chama confirmar_bling, que só aceita
+// se quem confirma é o mesmo dono que começou (senão um link enviado a outra pessoa
+// ligaria o Bling dela à assistência de quem mandou o link).
 // Deploy com verify_jwt=false: quem chama é o navegador vindo do Bling, sem sessão.
 // Responde sempre com 302 de volta ao app (o gateway do Supabase reescreve HTML para text/plain).
 
@@ -25,10 +28,15 @@ async function readState(state: string, secret: string): Promise<{ t: string; o:
   return data
 }
 
-const back = (origin: string, status: 'ok' | 'erro', msg?: string) => {
+// Só o próprio app pode receber a volta do Bling (antes aceitava qualquer site).
+const origemPermitida = (o: string) =>
+  /^https:\/\/os-tecnico(-[a-z0-9-]+)?\.vercel\.app$/.test(o) || /^http:\/\/localhost:\d+$/.test(o)
+
+const back = (origin: string, status: 'confirmar' | 'erro', msg?: string, pendente?: string) => {
   const u = new URL('/configuracoes', origin)
   u.searchParams.set('bling', status)
   if (msg) u.searchParams.set('msg', msg.slice(0, 120))
+  if (pendente) u.searchParams.set('p', pendente)
   return new Response(null, { status: 302, headers: { Location: u.toString() } })
 }
 
@@ -42,6 +50,7 @@ serve(async (req) => {
     const stateParam = url.searchParams.get('state')
     if (!stateParam) throw new Error('state ausente')
     const state = await readState(stateParam, serviceRoleKey)
+    if (!origemPermitida(state.o)) throw new Error('origem não permitida')
     origin = state.o
 
     if (url.searchParams.get('error')) throw new Error('Autorização negada no Bling')
@@ -68,18 +77,16 @@ serve(async (req) => {
 
     const now = Date.now()
     const admin = createClient(Deno.env.get('SUPABASE_URL')!, serviceRoleKey)
-    const { error } = await admin.from('bling_connections').upsert({
+    const { data: pendente, error } = await admin.from('bling_oauth_pendentes').insert({
       tenant_user_id: state.t,
       access_token: tokens.access_token,
       refresh_token: tokens.refresh_token,
       access_expires_at: new Date(now + (tokens.expires_in ?? 21600) * 1000).toISOString(),
       refresh_expires_at: new Date(now + 30 * 24 * 60 * 60 * 1000).toISOString(),
-      connected_at: new Date(now).toISOString(),
-      updated_at: new Date(now).toISOString(),
-    })
+    }).select('id').single()
     if (error) throw error
 
-    return back(origin, 'ok')
+    return back(origin, 'confirmar', undefined, pendente.id)
   } catch (e) {
     console.error('bling-callback', (e as Error).message)
     // Sem origem confiável (state inválido) não há para onde voltar com segurança.

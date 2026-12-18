@@ -27,15 +27,24 @@ export function BlingSection() {
     };
 
     useEffect(() => {
-        // Volta do callback do Bling: /configuracoes?bling=ok|erro&msg=...
+        // Volta do callback do Bling: /configuracoes?bling=confirmar&p=<id> ou bling=erro&msg=...
+        // A conexão só vale depois de confirmar_bling, que confere se quem está logado
+        // é o mesmo dono que começou a conexão.
         const params = new URLSearchParams(window.location.search);
         const result = params.get('bling');
-        if (result) {
-            if (result === 'ok') toast.success('Bling conectado com sucesso!');
-            else toast.error('Não foi possível conectar o Bling: ' + (params.get('msg') || 'erro desconhecido'));
-            window.history.replaceState({}, '', window.location.pathname);
-        }
-        loadStatus();
+        const pendente = params.get('p');
+        window.history.replaceState({}, '', window.location.pathname);
+        (async () => {
+            if (result === 'confirmar' && pendente) {
+                const { data, error } = await supabase.rpc('confirmar_bling', { p_id: pendente });
+                const r = data as { ok: boolean; motivo?: string } | null;
+                if (!error && r?.ok) toast.success('Bling conectado com sucesso!');
+                else toast.error('Não foi possível conectar o Bling: ' + (r?.motivo || error?.message || 'erro desconhecido'));
+            } else if (result) {
+                toast.error('Não foi possível conectar o Bling: ' + (params.get('msg') || 'erro desconhecido'));
+            }
+            loadStatus();
+        })();
     }, []);
 
     const handleConnect = async () => {
@@ -49,8 +58,8 @@ export function BlingSection() {
             if (error) throw error;
             if (data?.error) throw new Error(data.error);
             window.location.href = data.url;
-        } catch (error: any) {
-            toast.error('Erro ao conectar com o Bling: ' + error.message);
+        } catch (error) {
+            toast.error('Erro ao conectar com o Bling: ' + (error instanceof Error ? error.message : String(error)));
             setConnecting(false);
         }
     };

@@ -11,6 +11,10 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 }
 
+// Só o próprio app pode receber a volta do Bling (antes aceitava qualquer site).
+const origemPermitida = (o: string) =>
+  /^https:\/\/os-tecnico(-[a-z0-9-]+)?\.vercel\.app$/.test(o) || /^http:\/\/localhost:\d+$/.test(o)
+
 const b64url = (bytes: Uint8Array) =>
   btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 
@@ -45,6 +49,7 @@ serve(async (req) => {
 
     const { returnTo } = await req.json().catch(() => ({ returnTo: '' }))
     const origin = new URL(String(returnTo)).origin // lança se inválido
+    if (!origemPermitida(origin)) throw new Error('Endereço de retorno não permitido')
 
     const payload = b64url(new TextEncoder().encode(JSON.stringify({
       t: tenantId,
