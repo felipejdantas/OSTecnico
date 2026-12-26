@@ -14,9 +14,12 @@ export type QuoteItem = {
     product_name: string;
     quantity: number;
     unit_price: number;
+    // Garantia (dias) deste produto no orçamento. Copiada do cadastro do produto
+    // ao adicionar (o banco também preenche, via gatilho). Vazia/0 = padrão da loja.
+    warranty_days?: number | null;
 };
 
-type Product = { id: string; name: string; unit: string; stock_quantity: number; sale_price: number };
+type Product = { id: string; name: string; unit: string; stock_quantity: number; sale_price: number; warranty_days: number | null };
 
 type Props = {
     // Same pattern as the other item sections: with a quoteId, items are written
@@ -55,7 +58,7 @@ export default function QuoteItemsSection({ quoteId, items, onChange, disabled, 
         if (!tenantId) return;
         const { data } = await supabase
             .from('products')
-            .select('id, name, unit, stock_quantity, sale_price')
+            .select('id, name, unit, stock_quantity, sale_price, warranty_days')
             .eq('user_id', tenantId)
             .order('name');
         if (data) setProducts(data);
@@ -71,6 +74,7 @@ export default function QuoteItemsSection({ quoteId, items, onChange, disabled, 
             product_name: selectedProduct.name,
             quantity,
             unit_price: unitPrice,
+            warranty_days: selectedProduct.warranty_days || null,
         };
 
         if (quoteId) {
@@ -172,6 +176,9 @@ export default function QuoteItemsSection({ quoteId, items, onChange, disabled, 
                                 <div className="font-medium text-dark break-words">{item.product_name}</div>
                                 <div className="text-xs text-gray-500">
                                     {item.quantity} x {formatCurrency(item.unit_price)} = {formatCurrency(item.quantity * item.unit_price)}
+                                </div>
+                                <div className="text-xs text-gray-400">
+                                    Garantia: {item.warranty_days ? `${item.warranty_days} dias` : 'padrão da loja'}
                                 </div>
                             </div>
                             {!disabled && (

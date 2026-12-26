@@ -190,7 +190,7 @@ export default function Quotes() {
         setValue('otherCosts', quote.other_costs || 0);
 
         const [{ data: quoteItems }, { data: quoteServices }] = await Promise.all([
-            supabase.from('quote_items').select('id, product_id, product_name, quantity, unit_price').eq('quote_id', quote.id),
+            supabase.from('quote_items').select('id, product_id, product_name, quantity, unit_price, warranty_days').eq('quote_id', quote.id),
             supabase.from('quote_services').select('id, service_id, service_name, description, quantity, price').eq('quote_id', quote.id),
         ]);
         setItems(quoteItems || []);
@@ -252,6 +252,7 @@ export default function Quotes() {
                             product_name: item.product_name,
                             quantity: item.quantity,
                             unit_price: item.unit_price,
+                            warranty_days: item.warranty_days ?? null,
                         }))
                     );
                     if (itemsError) throw itemsError;
@@ -364,7 +365,7 @@ export default function Quotes() {
             const customerId = await ensureCustomerId(quote);
             const { data: quoteItems } = await supabase
                 .from('quote_items')
-                .select('product_id, product_name, quantity, unit_price')
+                .select('product_id, product_name, quantity, unit_price, warranty_days')
                 .eq('quote_id', quote.id);
 
             const { data: newSale, error } = await supabase
@@ -502,7 +503,7 @@ export default function Quotes() {
             if (insertError) throw insertError;
 
             const [{ data: quoteItemsData }, { data: quoteServicesData }] = await Promise.all([
-                supabase.from('quote_items').select('product_id, product_name, quantity, unit_price').eq('quote_id', quote.id),
+                supabase.from('quote_items').select('product_id, product_name, quantity, unit_price, warranty_days').eq('quote_id', quote.id),
                 supabase.from('quote_services').select('service_id, service_name, description, quantity, price').eq('quote_id', quote.id),
             ]);
 

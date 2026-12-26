@@ -835,6 +835,8 @@ export async function generateQuotePDF(quoteData: QuoteData) {
 
     const customer = Array.isArray(quoteData.customer) ? quoteData.customer[0] : quoteData.customer;
     const company = quoteData.company;
+    // Garantia padrão da loja; cada produto usa a sua (do cadastro) quando tiver.
+    const quoteWarrantyDays = company?.warranty_days;
 
     const ensureSpace = (needed: number) => {
         if (yPos + needed > pageHeight - 22) {
@@ -929,12 +931,13 @@ export async function generateQuotePDF(quoteData: QuoteData) {
         yPos = drawSectionBar(doc, 15, pageWidth - 30, yPos, 'Serviços');
         autoTable(doc, {
             startY: yPos,
-            head: [['Descrição', 'Qtd', 'Preço', 'Total']],
+            head: [['Descrição', 'Qtd', 'Preço', 'Total', 'Garantia']],
             body: quoteData.services.map(s => [
                 s.description ? `${s.service_name}\n${s.description}` : s.service_name,
                 String(s.quantity),
                 formatCurrency(s.price),
                 formatCurrency(s.quantity * s.price),
+                formatWarrantyForClient(quoteWarrantyDays) ?? '-',
             ]),
             theme: 'striped',
             headStyles: { fillColor: darkGray, textColor: 255 },
@@ -949,12 +952,13 @@ export async function generateQuotePDF(quoteData: QuoteData) {
         yPos = drawSectionBar(doc, 15, pageWidth - 30, yPos, 'Produtos');
         autoTable(doc, {
             startY: yPos,
-            head: [['Descrição', 'Qtd', 'Preço Unit.', 'Total']],
+            head: [['Descrição', 'Qtd', 'Preço Unit.', 'Total', 'Garantia']],
             body: quoteData.items.map(i => [
                 i.product_name,
                 String(i.quantity),
                 formatCurrency(i.unit_price),
                 formatCurrency(i.quantity * i.unit_price),
+                formatWarrantyForClient(i.warranty_days || quoteWarrantyDays) ?? '-',
             ]),
             theme: 'striped',
             headStyles: { fillColor: darkGray, textColor: 255 },
