@@ -12,6 +12,7 @@ import { PaymentModal } from '../components/PaymentModal';
 import { supabase } from '../lib/supabase';
 import { buscarTodos, buscarPorIds } from '../lib/buscarTodos';
 import { useNavigate } from 'react-router-dom';
+import { useHistoryState, readHistoryView, saveHistoryView } from '../hooks/useHistoryState';
 import { useAuth } from '../contexts/AuthContext';
 import { STATUS_STEPS, STATUS_CONFIG, getStatusConfig, changeOrderStatus, canEmitNfse, type OrderStatus } from '../lib/orderStatus';
 import { EmitNfseDrawer } from '../components/EmitNfseDrawer';
@@ -235,10 +236,12 @@ export default function Dashboard() {
     const { tenantId } = useAuth();
     const [orders, setOrders] = useState<ServiceOrder[]>([]);
     const [loading, setLoading] = useState(true);
-    const [isListOpen, setIsListOpen] = useState(false);
-    const [statusFilter, setStatusFilter] = useState<'todos' | 'em_andamento' | OrderStatus>('todos');
-    const [searchTerm, setSearchTerm] = useState('');
-    const [showOnlyMissingRecord, setShowOnlyMissingRecord] = useState(false);
+    // Lista, filtro e busca ficam no histórico: abrir uma OS e voltar devolve a
+    // tela como estava (ex.: filtro "Em diagnóstico" aberto), em vez de zerar.
+    const [isListOpen, setIsListOpen] = useHistoryState('dash.listOpen', false);
+    const [statusFilter, setStatusFilter] = useHistoryState<'todos' | 'em_andamento' | OrderStatus>('dash.status', 'todos');
+    const [searchTerm, setSearchTerm] = useHistoryState('dash.search', '');
+    const [showOnlyMissingRecord, setShowOnlyMissingRecord] = useHistoryState('dash.missingRecord', false);
     const [overdueBudgets, setOverdueBudgets] = useState<OverdueBudget[]>([]);
     const [showOverdueAlert, setShowOverdueAlert] = useState(false);
     const [fixedCostAlerts, setFixedCostAlerts] = useState<FixedCostAlertRow[]>([]);
@@ -252,6 +255,22 @@ export default function Dashboard() {
     const [lowStockProducts, setLowStockProducts] = useState<LowStockProduct[]>([]);
     const [trendGranularity, setTrendGranularity] = useState<TrendGranularity>('mes');
     const navigate = useNavigate();
+    // Ao voltar de uma OS, os avisos automáticos já vistos nesta tela não reabrem.
+    const alertsAlreadySeen = readHistoryView<boolean>('dash.alertsSeen') === true;
+    const openOS = (id: string) => {
+        saveHistoryView('dash.scrollY', window.scrollY);
+        saveHistoryView('dash.alertsSeen', true);
+        navigate(`/editar-os/${id}`);
+    };
+
+    // Volta para o mesmo ponto da lista depois que as OS carregarem.
+    useEffect(() => {
+        if (loading) return;
+        const y = readHistoryView<number>('dash.scrollY');
+        if (!y) return;
+        requestAnimationFrame(() => window.scrollTo(0, y));
+        saveHistoryView('dash.scrollY', 0);
+    }, [loading]);
 
     const openList = (filter: 'todos' | 'em_andamento' | OrderStatus) => {
         setStatusFilter(filter);
@@ -287,7 +306,7 @@ export default function Dashboard() {
             .filter((r): r is FixedCostAlertRow => !!r.fixedCost)
             .sort((a, b) => a.installment.due_date.localeCompare(b.installment.due_date));
         setFixedCostAlerts(alerts);
-        if (alerts.length > 0) setShowFixedCostAlert(true);
+        if (alerts.length > 0 && !alertsAlreadySeen) setShowFixedCostAlert(true);
     };
 
     const fetchLowStock = async () => {
@@ -311,7 +330,7 @@ export default function Dashboard() {
     // so they don't have to click "expand" first to see results.
     useEffect(() => {
         if (searchTerm.trim()) setIsListOpen(true);
-    }, [searchTerm]);
+    }, [searchTerm, setIsListOpen]);
 
     // Flags OS's still "Em Diagnóstico" for longer than the 24-business-hour
     // deadline to send a budget, so the shop sees it the moment it opens the app.
@@ -356,7 +375,7 @@ export default function Dashboard() {
         }
 
         setOverdueBudgets(overdue);
-        if (overdue.length > 0) setShowOverdueAlert(true);
+        if (overdue.length > 0 && !alertsAlreadySeen) setShowOverdueAlert(true);
     };
 
     const fetchOrders = async () => {
@@ -855,7 +874,7 @@ export default function Dashboard() {
                             {overdueBudgets.map(({ order, hoursOverdue }) => (
                                 <button
                                     key={order.id}
-                                    onClick={() => { setShowOverdueAlert(false); navigate(`/editar-os/${order.id}`); }}
+                                    onClick={() => { setShowOverdueAlert(false); openOS(order.id); }}
                                     className="w-full text-left p-3 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors"
                                 >
                                     <p className="font-semibold text-dark">OS #{order.os_number} · {order.customers?.name || order.guest_name || 'Cliente'}</p>
@@ -1081,7 +1100,7 @@ export default function Dashboard() {
                                             {/* Customer name highlighted */}
                                             <button
                                                 type="button"
-                                                onClick={() => navigate(`/editar-os/${order.id}`)}
+                                                onClick={() => openOS(order.id)}
                                                 title="Clique para atualizar a OS"
                                                 className="flex items-center gap-2 mb-1 hover:underline text-left"
                                             >
@@ -1162,7 +1181,7 @@ export default function Dashboard() {
                                                 {
                                                     label: 'Atualizar',
                                                     icon: <Edit className="w-4 h-4" />,
-                                                    onClick: () => navigate(`/editar-os/${order.id}`),
+                                                    onClick: () => openOS(order.id),
                                                 },
                                                 ...(canEmitNfse(order.status) ? [{
                                                     label: 'Emitir NFS-e',
