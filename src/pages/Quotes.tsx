@@ -24,6 +24,7 @@ import { matchesSearchFields } from '../lib/search';
 import QuoteStatusDrawer from '../components/QuoteStatusDrawer';
 import { QUOTE_STATUS_CONFIG, LOST_REASONS } from '../lib/quoteStatus';
 
+import { useCloseOnBack } from '../hooks/useCloseOnBack';
 // Campos que não passam para a cópia ao duplicar um orçamento: identidade,
 // numeração, conversão, aprovação e os controles de acompanhamento.
 const QUOTE_FIELDS_NOT_DUPLICATED = new Set([
@@ -76,6 +77,8 @@ export default function Quotes() {
     const { tenantId } = useAuth();
     const navigate = useNavigate();
     const [isFormOpen, setIsFormOpen] = useState(false);
+    // Voltar do celular/navegador fecha o formulário em vez de sair da tela.
+    useCloseOnBack(isFormOpen, () => handleCancel());
     const [editingId, setEditingId] = useState<string | null>(null);
     const [editingStatus, setEditingStatus] = useState<{ status: string; converted_to: string | null; converted_order_id: string | null; approved_at: string | null } | null>(null);
     const [customers, setCustomers] = useState<any[]>([]);

@@ -1,6 +1,7 @@
 import { X, ZoomIn } from 'lucide-react';
 import { useState } from 'react';
 
+import { useCloseOnBack } from '../hooks/useCloseOnBack';
 export type PhotoEntry = string | { url: string; date?: string | null };
 
 interface ImageViewerProps {
@@ -14,6 +15,8 @@ function normalize(entry: PhotoEntry): { url: string; date?: string | null } {
 
 export function ImageViewer({ images, initialIndex = 0 }: ImageViewerProps) {
     const [isOpen, setIsOpen] = useState(false);
+    // Voltar do celular fecha a foto ampliada em vez de sair da tela.
+    useCloseOnBack(isOpen, () => setIsOpen(false));
     const [currentIndex, setCurrentIndex] = useState(initialIndex);
 
     const photos = images.map(normalize);

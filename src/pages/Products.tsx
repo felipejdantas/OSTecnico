@@ -15,6 +15,7 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { matchesSearchFields, normalizeText } from '../lib/search';
 
+import { useCloseOnBack } from '../hooks/useCloseOnBack';
 const productSchema = z.object({
     name: z.string().min(2, 'Nome deve ter pelo menos 2 caracteres'),
     sku: z.string().optional(),
@@ -49,6 +50,8 @@ export default function Products() {
     const { tenantId } = useAuth();
     const location = useLocation();
     const [isFormOpen, setIsFormOpen] = useState(false);
+    // Voltar do celular/navegador fecha o formulário em vez de sair da tela.
+    useCloseOnBack(isFormOpen, () => handleCancel());
     const [editingId, setEditingId] = useState<string | null>(null);
     const [products, setProducts] = useState<Product[]>([]);
     const [searchTerm, setSearchTerm] = useState(() => (location.state as any)?.prefillSearch || '');

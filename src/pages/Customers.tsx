@@ -17,6 +17,7 @@ import { supabase } from '../lib/supabase';
 import { buscarTodos } from '../lib/buscarTodos';
 import { useAuth } from '../contexts/AuthContext';
 
+import { useCloseOnBack } from '../hooks/useCloseOnBack';
 const customerSchema = z.object({
     personType: z.enum(['fisica', 'juridica']),
     // Nome/CPF só existem pra pessoa física — pessoa jurídica usa Razão
@@ -76,6 +77,8 @@ export default function Customers() {
     const { tenantId } = useAuth();
     const location = useLocation();
     const [isFormOpen, setIsFormOpen] = useState(false);
+    // Voltar do celular/navegador fecha o formulário em vez de sair da tela.
+    useCloseOnBack(isFormOpen, () => handleCancel());
     const [editingId, setEditingId] = useState<string | null>(null);
     const [customers, setCustomers] = useState<any[]>([]);
     const [searchTerm, setSearchTerm] = useState(() => (location.state as any)?.prefillSearch || '');

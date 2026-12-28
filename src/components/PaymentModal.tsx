@@ -11,6 +11,7 @@ import {
     type PaymentMethod, type OrderPaymentLeg,
 } from '../lib/orderPayments';
 
+import { useCloseOnBack } from '../hooks/useCloseOnBack';
 interface PaymentModalProps {
     orderType: 'os' | 'venda';
     orderId: string;
@@ -29,6 +30,8 @@ interface PaymentModalProps {
 // any legs registered, its own synthetic ledger row in CashFlow.tsx is
 // skipped — the legs ARE its entradas now, not a lump sum on one date.
 export function PaymentModal({ orderType, orderId, orderLabel, orderTotal, customerName, tenantId, onClose, onUpdated }: PaymentModalProps) {
+    // Voltar do celular/navegador fecha esta janela em vez de sair da tela.
+    useCloseOnBack(true, onClose);
     const [legs, setLegs] = useState<OrderPaymentLeg[]>([]);
     const [loading, setLoading] = useState(true);
     const [method, setMethod] = useState<PaymentMethod>('pix');

@@ -12,6 +12,7 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { matchesSearchFields } from '../lib/search';
 
+import { useCloseOnBack } from '../hooks/useCloseOnBack';
 const techSchema = z.object({
     name: z.string().min(3, 'Nome deve ter pelo menos 3 caracteres'),
     phone: z.string().min(10, 'Telefone inválido'),
@@ -22,6 +23,8 @@ type TechForm = z.infer<typeof techSchema>;
 export default function Technicians() {
     const { tenantId } = useAuth();
     const [isFormOpen, setIsFormOpen] = useState(false);
+    // Voltar do celular/navegador fecha o formulário em vez de sair da tela.
+    useCloseOnBack(isFormOpen, () => handleCancel());
     const [editingId, setEditingId] = useState<string | null>(null);
     const [technicians, setTechnicians] = useState<any[]>([]);
     const [searchTerm, setSearchTerm] = useState('');

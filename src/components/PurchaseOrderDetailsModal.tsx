@@ -10,6 +10,7 @@ import {
     purchaseTotal, formatDateBR, type PurchaseReturn,
 } from '../lib/purchaseReturns';
 
+import { useCloseOnBack } from '../hooks/useCloseOnBack';
 type ItemRow = { id: string; product_name: string; quantity: number; unit_price: number };
 
 type PurchaseRow = {
@@ -38,6 +39,8 @@ interface Props {
 }
 
 export function PurchaseOrderDetailsModal({ purchaseId, onClose, onEdit, onNewReturn, onChanged, refreshKey }: Props) {
+    // Voltar do celular/navegador fecha esta janela em vez de sair da tela.
+    useCloseOnBack(true, onClose);
     const [returns, setReturns] = useState<PurchaseReturn[]>([]);
     const [busy, setBusy] = useState(false);
     const [loading, setLoading] = useState(true);

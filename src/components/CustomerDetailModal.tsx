@@ -2,6 +2,7 @@ import { X, FileText, Edit2, Trash2 } from 'lucide-react';
 import { Card } from './ui/Card';
 import { DropdownMenu } from './ui/DropdownMenu';
 
+import { useCloseOnBack } from '../hooks/useCloseOnBack';
 type Customer = {
     id: string;
     name: string;
@@ -41,6 +42,8 @@ function Field({ label, value }: { label: string; value?: string | null }) {
 }
 
 export function CustomerDetailModal({ customer: c, onClose, onEdit, onDelete, onViewHistory }: Props) {
+    // Voltar do celular/navegador fecha esta janela em vez de sair da tela.
+    useCloseOnBack(true, onClose);
     const isJuridica = c.person_type === 'juridica';
     const hasAddress = !!(c.address || c.cep);
 

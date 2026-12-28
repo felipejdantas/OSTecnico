@@ -1,5 +1,6 @@
 import { type ReactNode } from 'react';
 import { ArrowLeft } from 'lucide-react';
+import { useCloseOnBack } from '../../hooks/useCloseOnBack';
 
 interface DrawerProps {
     open: boolean;
@@ -11,6 +12,7 @@ interface DrawerProps {
 // Painel lateral (slide-over) padrão do workspace para criar/editar registros.
 // z-50 fica acima da barra fixa de salvar das páginas de formulário (z-20).
 export function Drawer({ open, onClose, title, children }: DrawerProps) {
+    useCloseOnBack(open, onClose);
     if (!open) return null;
     return (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/40" onClick={onClose}>

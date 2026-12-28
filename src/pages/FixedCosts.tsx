@@ -17,6 +17,7 @@ import {
     type FixedCost, type FixedCostInstallment,
 } from '../lib/fixedCosts';
 
+import { useCloseOnBack } from '../hooks/useCloseOnBack';
 const fixedCostSchema = z.object({
     title: z.string().min(2, 'Informe o nome do custo'),
     amount: z.coerce.number().positive('Valor inválido'),
@@ -33,6 +34,8 @@ type InstallmentRow = FixedCostInstallment & { fixedCost: FixedCost };
 export default function FixedCosts() {
     const { tenantId } = useAuth();
     const [isFormOpen, setIsFormOpen] = useState(false);
+    // Voltar do celular/navegador fecha o formulário em vez de sair da tela.
+    useCloseOnBack(isFormOpen, () => handleCancelForm());
     const [editingId, setEditingId] = useState<string | null>(null);
     const [fixedCosts, setFixedCosts] = useState<FixedCost[]>([]);
     const [installments, setInstallments] = useState<FixedCostInstallment[]>([]);

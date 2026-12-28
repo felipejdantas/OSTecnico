@@ -6,6 +6,7 @@ import { getStatusConfig } from '../lib/orderStatus';
 import { calculateOrderTotal, formatCurrency, PAYMENT_STATUS_CONFIG, type DiscountType, type PaymentStatus } from '../lib/orderFinance';
 import { Card } from './ui/Card';
 
+import { useCloseOnBack } from '../hooks/useCloseOnBack';
 type OrderItemRow = { service_order_id: string; product_name: string; quantity: number; unit_price: number };
 type OrderServiceRow = { service_order_id: string; service_name: string; quantity: number; price: number };
 
@@ -43,6 +44,8 @@ interface Props {
 }
 
 export function CustomerHistoryModal({ customerId, customerName, onClose }: Props) {
+    // Voltar do celular/navegador fecha esta janela em vez de sair da tela.
+    useCloseOnBack(true, onClose);
     const navigate = useNavigate();
     const [loading, setLoading] = useState(true);
     const [orders, setOrders] = useState<OrderRow[]>([]);

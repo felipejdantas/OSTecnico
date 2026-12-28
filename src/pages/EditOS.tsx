@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -81,6 +81,10 @@ export default function EditOS() {
     const { tenantId } = useAuth();
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
+    const location = useLocation();
+    // Volta para a tela de onde a OS foi aberta (lista, cliente, orçamento...).
+    // Se a OS foi aberta direto pelo link (sem tela anterior no app), vai ao dashboard.
+    const goBack = () => (location.key !== 'default' ? navigate(-1) : navigate('/'));
     const [loading, setLoading] = useState(true);
 
     // State for checklists and accessories
@@ -344,7 +348,7 @@ export default function EditOS() {
             }
 
             alert('Ordem de Serviço atualizada com sucesso!');
-            navigate('/');
+            goBack();
 
         } catch (error: any) {
             console.error('Error updating OS:', error);
@@ -492,7 +496,7 @@ export default function EditOS() {
             <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 sm:space-y-6">
                 <div className="flex flex-wrap items-center justify-between gap-4">
                     <div className="flex items-center gap-4">
-                        <Button variant="outline" type="button" onClick={() => navigate('/')}>
+                        <Button variant="outline" type="button" onClick={goBack}>
                             <ArrowLeft className="w-4 h-4 mr-2" />
                             Voltar
                         </Button>

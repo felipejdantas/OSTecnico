@@ -14,6 +14,7 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { matchesSearchFields } from '../lib/search';
 
+import { useCloseOnBack } from '../hooks/useCloseOnBack';
 const supplierSchema = z.object({
     name: z.string().min(2, 'Nome deve ter pelo menos 2 caracteres'),
     phone: z.string().optional(),
@@ -28,6 +29,8 @@ export default function Suppliers() {
     const { tenantId } = useAuth();
     const location = useLocation();
     const [isFormOpen, setIsFormOpen] = useState(false);
+    // Voltar do celular/navegador fecha o formulário em vez de sair da tela.
+    useCloseOnBack(isFormOpen, () => handleCancel());
     const [editingId, setEditingId] = useState<string | null>(null);
     const [suppliers, setSuppliers] = useState<any[]>([]);
     const [searchTerm, setSearchTerm] = useState(() => (location.state as any)?.prefillSearch || '');

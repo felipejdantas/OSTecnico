@@ -5,6 +5,7 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { matchesSearchFields, matchesDigits } from '../lib/search';
 
+import { useCloseOnBack } from '../hooks/useCloseOnBack';
 type ResultItem = { id: string; title: string; subtitle?: string; onSelect: () => void };
 type ResultGroup = { label: string; icon: typeof FileText; items: ResultItem[] };
 
@@ -14,6 +15,8 @@ interface Props {
 }
 
 export function QuickSearch({ isOpen, onClose }: Props) {
+    // Voltar do celular/navegador fecha esta janela em vez de sair da tela.
+    useCloseOnBack(isOpen, onClose);
     const { tenantId } = useAuth();
     const navigate = useNavigate();
     const [query, setQuery] = useState('');

@@ -17,6 +17,7 @@ import {
     type FixedRevenue, type FixedRevenueInstallment,
 } from '../lib/fixedRevenues';
 
+import { useCloseOnBack } from '../hooks/useCloseOnBack';
 const fixedRevenueSchema = z.object({
     title: z.string().min(2, 'Informe o nome da receita'),
     amount: z.coerce.number().positive('Valor inválido'),
@@ -38,6 +39,8 @@ type InstallmentRow = FixedRevenueInstallment & { fixedRevenue: FixedRevenue };
 export default function FixedRevenues() {
     const { tenantId } = useAuth();
     const [isFormOpen, setIsFormOpen] = useState(false);
+    // Voltar do celular/navegador fecha o formulário em vez de sair da tela.
+    useCloseOnBack(isFormOpen, () => handleCancelForm());
     const [editingId, setEditingId] = useState<string | null>(null);
     const [fixedRevenues, setFixedRevenues] = useState<FixedRevenue[]>([]);
     const [installments, setInstallments] = useState<FixedRevenueInstallment[]>([]);

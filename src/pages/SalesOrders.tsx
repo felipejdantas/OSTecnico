@@ -20,6 +20,7 @@ import { calculateOrderTotal, formatCurrency, PAYMENT_STATUS_CONFIG, type Paymen
 import { openWhatsApp } from '../lib/shareLinks';
 import { matchesSearchFields } from '../lib/search';
 
+import { useCloseOnBack } from '../hooks/useCloseOnBack';
 // Local calendar date (YYYY-MM-DD), not UTC — toISOString() would roll the
 // date forward in the evening for UTC-3.
 function toDateStr(d: Date) {
@@ -58,6 +59,8 @@ type SaleForm = z.output<typeof saleSchema>;
 export default function SalesOrders() {
     const { tenantId } = useAuth();
     const [isFormOpen, setIsFormOpen] = useState(false);
+    // Voltar do celular/navegador fecha o formulário em vez de sair da tela.
+    useCloseOnBack(isFormOpen, () => handleCancel());
     const [editingId, setEditingId] = useState<string | null>(null);
     const [customers, setCustomers] = useState<any[]>([]);
     const [technicians, setTechnicians] = useState<any[]>([]);

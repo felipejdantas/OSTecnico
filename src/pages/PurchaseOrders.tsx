@@ -18,6 +18,7 @@ import { matchesSearchFields } from '../lib/search';
 import { PurchaseReturnDrawer } from '../components/PurchaseReturnDrawer';
 import { purchaseTotal, fetchSupplierCredits } from '../lib/purchaseReturns';
 
+import { useCloseOnBack } from '../hooks/useCloseOnBack';
 // Local calendar date (YYYY-MM-DD), not UTC — toISOString() would roll the
 // date forward in the evening for any timezone behind UTC (like Brazil's
 // UTC-3), making a purchase entered at night default to tomorrow.
@@ -43,6 +44,8 @@ type PurchaseForm = z.output<typeof purchaseSchema>;
 export default function PurchaseOrders() {
     const { tenantId } = useAuth();
     const [isFormOpen, setIsFormOpen] = useState(false);
+    // Voltar do celular/navegador fecha o formulário em vez de sair da tela.
+    useCloseOnBack(isFormOpen, () => handleCancel());
     const [editingId, setEditingId] = useState<string | null>(null);
     const [editingStatus, setEditingStatus] = useState<{ status: string; stock_added: boolean; account_added: boolean } | null>(null);
     const [suppliers, setSuppliers] = useState<any[]>([]);
